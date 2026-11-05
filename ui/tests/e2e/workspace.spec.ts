@@ -214,3 +214,37 @@ test("workspace layout has no horizontal scroll at common widths", async ({ page
     ).toBeLessThanOrEqual(0);
   }
 });
+
+// Regression: the project chooser used to render before the first /api/project response
+// arrived, so a page reloaded with an open project briefly offered "New project" and then
+// swapped it away under the user (and under the test helpers that filled its inputs).
+test("the project chooser never appears while the project state is still loading", async ({
+  page,
+}) => {
+  await createProject(page, `Settle ${String(Date.now())}`);
+  await expect(page.getByTestId("workspace")).toBeVisible();
+
+  // Hold back the first project response so the loading window is long and deterministic.
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  await page.route("**/api/project", async (route) => {
+    if (!held && route.request().method() === "GET") {
+      held = true;
+      await gate;
+    }
+    await route.continue();
+  });
+
+  await page.reload();
+  await expect(page.getByTestId("workspace-loading")).toBeVisible();
+  await expect(page.getByTestId("project-start")).toHaveCount(0);
+  await expect(page.getByTestId("workspace")).toHaveCount(0);
+
+  release();
+  await expect(page.getByTestId("workspace")).toBeVisible();
+  await expect(page.getByTestId("workspace-loading")).toHaveCount(0);
+  await expect(page.getByTestId("project-start")).toHaveCount(0);
+});

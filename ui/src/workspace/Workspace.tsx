@@ -145,6 +145,16 @@ export function Workspace({ client, onUnauthorized }: Props) {
   const audioJobs = jobs.filter((j) => AUDIO_KINDS.has(j.kind));
   const busy = audioJobs.some(isActive);
 
+  // Until the first answer arrives we do not know whether a project is open. Showing the
+  // chooser meanwhile offers actions on a state that is about to be replaced.
+  if (projectPoll.data === undefined && projectPoll.error === undefined) {
+    return (
+      <div className="workspace" data-testid="workspace-loading" aria-busy="true">
+        <p className="muted">Loading project…</p>
+      </div>
+    );
+  }
+
   if (!project) {
     return (
       <ProjectStart
