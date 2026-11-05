@@ -212,6 +212,14 @@ docs/                       roadmap, plan, decisions, models, evaluation, migrat
 - **Run pytest from `engine/`.** From the repository root pytest finds no config and loses the
   `not gpu and not hardware` filter, so the hardware tests record from real devices. Scripts
   also pass `-m` explicitly.
+- **Gate tools run through `xsample gate run <pytest|mypy|ruff>`.** Windows Application
+  Control has intermittently blocked console-script launchers generated at install time
+  (`pytest.exe`, `mypy.exe`, `xsample.exe`; os error 4551) in fresh virtual environments. The
+  runner prefers `python -m <tool>`, chosen by a probe *before* the real run. The real run
+  happens once and its exit code is passed through unchanged: type errors and test failures
+  stay exit 1, a general failure is never retried another way, and a blocked launcher is
+  reported as exit 126. Options such as `--cwd` go before the tool name. Tests:
+  `tests/test_gate.py`, `tests/test_scripts_exit_codes.py`.
 
 **Line endings**
 - `.gitattributes` checks out LF everywhere. Git for Windows defaults to
@@ -237,6 +245,7 @@ uv run python -m xsample.cli doctor  # read-only environment check
 uv run python -m xsample.cli smoke   # throwaway engine, end-to-end checks
 uv run python -m xsample.cli models status|install|fetch|rebuild
 uv run python -m xsample.cli backup create|verify|restore
+uv run python -m xsample.cli gate run --cwd . pytest -- -q   # see the rule above
 
 # UI (from ui/)
 npm ci ; npm run check ; npm run gen:api ; npm run build

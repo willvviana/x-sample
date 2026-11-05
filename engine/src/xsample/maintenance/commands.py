@@ -298,6 +298,16 @@ def _backup_restore(args: argparse.Namespace) -> int:
     return 0 if rep.ok else 1
 
 
+def _gate_run(args: argparse.Namespace) -> int:
+    from xsample.maintenance import gate
+
+    extra = [a for a in args.tool_args if a != "--"]
+    cwd = Path(args.cwd) if args.cwd else None
+    outcome = gate.run_tool(args.tool, extra, cwd=cwd)
+    print(f"gate: {args.tool} via {outcome.via} ({outcome.reason})", file=sys.stderr)
+    return outcome.exit_code
+
+
 # --- wiring --------------------------------------------------------------------------------
 
 
@@ -385,3 +395,16 @@ def register(sub: Any) -> None:
     p.add_argument("--repo-dir", help="repository folder for assistant-config (default: this repo)")
     p.add_argument("--replace", action="store_true", help="keep differing copies as .pre-restore-*")
     p.set_defaults(func=_backup_restore)
+
+    gate_p = sub.add_parser(
+        "gate", help="run a test-gate tool without masking failures (docs/DEVELOPMENT.md)"
+    )
+    gsub = gate_p.add_subparsers(dest="gate_command", required=True)
+    p = gsub.add_parser(
+        "run",
+        help="run pytest, mypy or ruff; exit code = the tool's, 126 = launcher blocked",
+    )
+    p.add_argument("tool", choices=["pytest", "mypy", "ruff"])
+    p.add_argument("--cwd", help="run in this folder (pytest must run from engine/)")
+    p.add_argument("tool_args", nargs=argparse.REMAINDER, help="arguments for the tool")
+    p.set_defaults(func=_gate_run)

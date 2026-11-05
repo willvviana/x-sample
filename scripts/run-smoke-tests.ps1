@@ -1,6 +1,7 @@
 # Smoke checks, and with -Full the complete test gate. Results: engine\test-reports\.
 # Usage: powershell -ExecutionPolicy Bypass -File scripts\run-smoke-tests.ps1
 #          [-Gpu auto|require|off] [-NoModels] [-Full] [-ExpectGpu "<adapter name>"]
+#          [-ReportsDir <folder>]   (default engine\test-reports; tests use a temporary folder)
 #   -Full       also pytest, -m gpu (when a GPU is detected), ruff, mypy, npm run check, e2e
 #   -ExpectGpu  adapter the GPU tests must verify (default: XSAMPLE_EXPECT_GPU, else the
 #               detected AMD/NVIDIA/Intel adapter); the reference profile is "RX 5700 XT"
@@ -8,9 +9,11 @@ param(
     [ValidateSet("auto", "require", "off")][string]$Gpu = "auto",
     [switch]$NoModels,
     [switch]$Full,
-    [string]$ExpectGpu = ""
+    [string]$ExpectGpu = "",
+    [string]$ReportsDir = ""
 )
 . (Join-Path $PSScriptRoot "_common.ps1")
+if ($ReportsDir) { $script:Reports = $ReportsDir }
 New-Item -ItemType Directory -Force -Path $script:Reports | Out-Null
 $summary = [ordered]@{ started = (Get-Date).ToString("o"); repo = (Get-RepoState); steps = [ordered]@{} }
 $failed = $false
@@ -18,10 +21,11 @@ $failed = $false
 function Step([string]$Name, [scriptblock]$Body) {
     Write-Step $Name
     $t = Get-Date
-    $code = & $Body
-    $ok = ($code -eq 0)
-    $summary.steps[$Name] = [ordered]@{ ok = $ok; exit = $code; seconds = [int]((Get-Date) - $t).TotalSeconds }
-    if ($ok) { Write-Ok $Name } else { Write-Fail "$Name (exit $code)"; $script:failed = $true }
+    # Only an integer 0 is a pass: a body that returns nothing or something else is a failure.
+    $code = @(& $Body) | Select-Object -Last 1
+    $ok = ($code -is [int]) -and ($code -eq 0)
+    $summary.steps[$Name] = [ordered]@{ ok = $ok; exit = $code; blocked = ($code -eq 126); seconds = [int]((Get-Date) - $t).TotalSeconds }
+    if ($ok) { Write-Ok $Name } else { Write-Fail "$Name (exit $code$(if ($code -eq 126) { ', launcher blocked by Application Control' }))"; $script:failed = $true }
 }
 
 $smoke = @("smoke", "--gpu", $Gpu, "--report", (Join-Path $script:Reports "smoke.json"))
@@ -29,12 +33,17 @@ if (-not $NoModels) { $smoke += "--with-models" }
 Step "smoke" { Invoke-XSample $smoke }
 
 if ($Full) {
+    # Tools run through `xsample gate run` (engine/src/xsample/maintenance/gate.py): it prefers
+    # `python -m <tool>` (Application Control has intermittently blocked generated launchers
+    # such as pytest.exe and mypy.exe, os error 4551), runs the tool exactly once, passes its
+    # exit code through, and reports a blocked launcher as exit 126 instead of hiding it.
+    # Options such as --cwd must come before the tool name.
+    #
     # pytest must start in engine\: from the repository root it finds no config, so the
     # default marker filter is lost and the opt-in `hardware` tests would record from the
     # real microphone and loopback devices. The explicit -m guards against that as well.
     function Invoke-Pytest([string]$Marker) {
-        Push-Location $script:Engine
-        try { & uv run --no-sync python -m pytest -q -p no:cacheprovider -m $Marker | Out-Host; return $LASTEXITCODE } finally { Pop-Location }
+        return (Invoke-XSample @("gate", "run", "--cwd", $script:Engine, "pytest", "--", "-q", "-p", "no:cacheprovider", "-m", $Marker))
     }
     Step "pytest" { Invoke-Pytest "not gpu and not hardware" }
     if (-not $ExpectGpu) { $ExpectGpu = $env:XSAMPLE_EXPECT_GPU }
@@ -49,15 +58,14 @@ if ($Full) {
     } else {
         $summary.steps["pytest -m gpu"] = [ordered]@{ ok = $null; skipped = "no GPU expected or detected" }
     }
-    Push-Location $script:Engine
-    try {
-        # ruff and mypy have no working `python -m` form here (ruff has no __main__, mypy
-        # cannot find its stubs), so they use their launchers. pytest uses `python -m` because
-        # Application Control has blocked its launcher in a fresh venv.
-        Step "ruff check" { & uv run --no-sync ruff check . | Out-Host; $LASTEXITCODE }
-        Step "ruff format" { & uv run --no-sync ruff format --check . | Out-Host; $LASTEXITCODE }
-        Step "mypy" { & uv run --no-sync mypy | Out-Host; $LASTEXITCODE }
-    } finally { Pop-Location }
+    # ruff has no `python -m` form; the gate uses its launcher (the packaged binary, never
+    # blocked so far). A one-off "Failed to find builtin module mypy_extensions" under
+    # `python -m mypy` on 2026-11-04 could not be reproduced; it is reported as a failure
+    # (exit 2), not retried another way.
+    $engineArgs = @("gate", "run", "--cwd", $script:Engine)
+    Step "ruff check" { Invoke-XSample ($engineArgs + @("ruff", "--", "check", ".")) }
+    Step "ruff format" { Invoke-XSample ($engineArgs + @("ruff", "--", "format", "--check", ".")) }
+    Step "mypy" { Invoke-XSample ($engineArgs + @("mypy")) }
     Push-Location $script:Ui
     try {
         Step "npm run check" { & npm run check | Out-Host; $LASTEXITCODE }

@@ -359,6 +359,23 @@ Limitations:
 | Date | Level | Machine | Checks run | Result | Limitations |
 |---|---|---|---|---|---|
 | 2026-11-05 | A (offline, shared package caches) | This PC (Ryzen 7 3700X, RX 5700 XT) | M1–M11, the 6th run started (`migration-acceptance.ps1 -Offline -OverlayPatch -StateBackup`) | **All pass** | Rehearsal, **not a readiness claim** (see below) |
+| 2026-11-05 | A (offline, shared package caches), **pushed commit** | This PC | M1–M11 against a fresh clone of `origin/dev/v0.2.0` at `01ea195`, no patch, 0 changed files | **13 of 14 pass; M9 fails on mypy only** | `mypy`: "Failed to spawn … An Application Control policy has blocked this file. (os error 4551)", exit 2. Not a checkpoint (see below) |
+
+Pushed-commit run (`01ea195`) details:
+- **Passed:** M1 (0 changed files), M2 (22 s, rerun 10 s), M3 (restore plus tamper rejection), M4–M8, M10 (`HEAD` = `01ea195`), M11.
+- **M9 steps:** pytest 329 passed (13 deselected), `-m gpu` 11 passed, ruff check and format clean, `npm run check` pass, e2e 15 passed, **mypy exit 2**.
+- **Cause:** Application Control blocked the install-time `mypy.exe` launcher. The same class of block hit `pytest.exe` in run 4 and `xsample.exe` earlier. It is intermittent, because the same launcher passed in run 6. ruff's launcher is a packaged binary and has never been blocked.
+- **mypy itself is not failing.** In the same clone, `python -m mypy` reports no issues in 63 files, with a warm and with a cold cache.
+- **Unexplained:** one earlier `python -m mypy` failure in run 5 ("Failed to find builtin module mypy_extensions") could not be reproduced.
+- **Fix (commit "fix(migration): harden Windows test gate execution"):** the gate tools now run through `xsample gate run` (`engine/src/xsample/maintenance/gate.py`):
+  - It prefers `python -m <tool>`, chosen by a probe before the real run.
+  - The real run happens once, and its exit code passes through unchanged. Type errors and test failures stay exit 1.
+  - A general failure is never retried another way. The earlier idea of retrying on exit 2 was rejected because it would hide unrelated failures, such as the unexplained run-5 mypy error.
+  - A blocked launcher is reported as exit 126 with the reason.
+  - Regression tests: `tests/test_gate.py` (selection, no retry, blocked classification, exit-code fidelity through real processes) and `tests/test_scripts_exit_codes.py` (seven scripts with injected faults). Re-introducing the retry makes `test_a_general_exit_2_is_not_masked_by_a_fallback` fail.
+  - It is not in `01ea195`, so the run against that commit has no protection from the block.
+- **Consequence:** the gate is **not** passed, and `01ea195` is **not** recorded in `docs/CHECKPOINTS.md`. The fix is committed separately, and Level A is re-run against that commit (next section row).
+- **Evidence:** `%LOCALAPPDATA%\X-Sample\migration-reports\2026-11-05-level-A\origin-run-01ea195\`.
 
 Run 6 details:
 - **Setup and restore:** M2 setup took 25 s, the rerun 11 s and changed nothing. M3 restored the four models from a verified `.xsbackup`, and a tampered file was rejected. M8 restored a project twice; the second restore left everything unchanged.
