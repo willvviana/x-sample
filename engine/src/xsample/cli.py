@@ -111,6 +111,10 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("output")
     export.set_defaults(func=_export_openapi)
 
+    from xsample.maintenance.commands import register
+
+    register(sub)
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     return int(args.func(args))

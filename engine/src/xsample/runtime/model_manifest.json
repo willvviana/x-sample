@@ -1,0 +1,189 @@
+{
+  "manifest_version": 1,
+  "updated": "2026-11-04",
+  "notes": "Approved models only. The PINNED constants in xsample.analysis.{beat_model,tagger,chord_model} are the trust root; tests/test_model_manifest.py fails if this file disagrees with them. No model is required: without models the DSP analyzers run.",
+  "sources": [
+    {
+      "id": "beat-this-small0-ckpt",
+      "filename": "small0.ckpt",
+      "url": "https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/small0.ckpt",
+      "url_status": "used",
+      "sha256": "6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b",
+      "size_bytes": 8451101,
+      "license": "MIT (CPJKU/beat_this code and weights)",
+      "approved_for_download": true,
+      "approved_on": "2026-10-29"
+    },
+    {
+      "id": "panns-mobilenetv1-pth",
+      "filename": "MobileNetV1_mAP=0.389.pth",
+      "url": "https://zenodo.org/records/3987831/files/MobileNetV1_mAP=0.389.pth",
+      "url_status": "used",
+      "sha256": "5f1d094310e439620b63d377e89e69bc663b782f1c242c0695ceb5db6db4271f",
+      "size_bytes": 23639473,
+      "license": "CC BY 4.0 (Kong et al. 2020, Zenodo 3987831); attribution required",
+      "approved_for_download": true,
+      "approved_on": "2026-10-29"
+    },
+    {
+      "id": "panns-code-models-py",
+      "filename": "models.py",
+      "url": "https://raw.githubusercontent.com/qiuqiangkong/audioset_tagging_cnn/d2f4b8c18eab44737fcc0de1248ae21eb43f6aa4/pytorch/models.py",
+      "url_status": "derived",
+      "sha256": "7f9af440395ace5160bbb51d654a0dc35fb887fbf5edecb12da61ff6efb306d9",
+      "size_bytes": 121525,
+      "license": "MIT (qiuqiangkong/audioset_tagging_cnn)",
+      "approved_for_download": true,
+      "approved_on": "2026-10-29"
+    },
+    {
+      "id": "panns-code-pytorch-utils-py",
+      "filename": "pytorch_utils.py",
+      "url": "https://raw.githubusercontent.com/qiuqiangkong/audioset_tagging_cnn/d2f4b8c18eab44737fcc0de1248ae21eb43f6aa4/pytorch/pytorch_utils.py",
+      "url_status": "derived",
+      "sha256": "1464fcfbfc0fe4c55f690f6b39e1c80eeed5de1e7fd1b7fd30334d304de7dbe9",
+      "size_bytes": 8309,
+      "license": "MIT (qiuqiangkong/audioset_tagging_cnn)",
+      "approved_for_download": true,
+      "approved_on": "2026-10-29"
+    },
+    {
+      "id": "crema-model-h5",
+      "filename": "model.h5",
+      "url": "https://raw.githubusercontent.com/bmcfee/crema/d46b867e38d79e9327dedd81289dc8a2cc59dcd1/crema/models/chord/pump_v1/model.h5",
+      "url_status": "derived",
+      "sha256": "08b80e5b648e743c89284e9bc0b12b993dad1129157a75e0de70e076b0b8a235",
+      "size_bytes": 6441860,
+      "license": "BSD-2-Clause (bmcfee/crema; the weights are part of the repository)",
+      "approved_for_download": true,
+      "approved_on": "2026-10-29"
+    }
+  ],
+  "recipes": [
+    {
+      "id": "beat-this-export",
+      "python": "3.12",
+      "sources": ["beat-this-small0-ckpt"],
+      "pip": [
+        ["--index-url", "https://download.pytorch.org/whl/cpu", "torch==2.15.0"],
+        [
+          "einops==0.8.2", "rotary-embedding-torch==0.9.1", "soxr==1.1.0", "onnx==1.23.2",
+          "onnxscript==0.7.2", "numpy==2.5.4", "torchaudio==2.11.1",
+          "--index-url", "https://download.pytorch.org/whl/cpu",
+          "--extra-index-url", "https://pypi.org/simple",
+          "beat_this @ git+https://github.com/CPJKU/beat_this@b95c8ab0c58c2d9fcfd40508ae8dffbc05ac4f5c"
+        ]
+      ],
+      "command": ["{python}", "-I", "-X", "utf8", "{tools}/export_beat_this.py", "{src:beat-this-small0-ckpt}", "{out}"],
+      "produces": ["beat-this-small0-t1500", "beat-this-small0-dynamic"]
+    },
+    {
+      "id": "panns-export",
+      "python": "3.12",
+      "sources": ["panns-mobilenetv1-pth", "panns-code-models-py", "panns-code-pytorch-utils-py"],
+      "pip": [
+        ["--index-url", "https://download.pytorch.org/whl/cpu", "torch==2.15.0"],
+        ["onnx==1.23.2", "onnxscript==0.7.2", "numpy==2.5.4", "librosa==0.11.0"],
+        ["--no-deps", "torchlibrosa==0.1.0"]
+      ],
+      "command": ["{python}", "-I", "-X", "utf8", "{tools}/export_panns.py", "{srcdir}", "{src:panns-mobilenetv1-pth}", "{out}"],
+      "produces": ["panns-mobilenetv1-audioset"]
+    },
+    {
+      "id": "crema-export",
+      "python": "3.11",
+      "sources": ["crema-model-h5"],
+      "pip": [
+        ["h5py==3.16.0", "onnx==1.16.2", "numpy<2"]
+      ],
+      "command": ["{python}", "-I", "{tools}/export_crema.py", "{src:crema-model-h5}", "{out}"],
+      "produces": ["crema-chord"]
+    }
+  ],
+  "models": [
+    {
+      "id": "beat-this-small0-t1500",
+      "name": "Beat This! small (small0), 30 s chunks",
+      "version": "1.1.0+b95c8ab",
+      "feature": "beats and downbeats (ADR-0012)",
+      "required": false,
+      "fallback": "DSP beat tracker",
+      "status": "accepted",
+      "filename": "beat_this_small0_t1500.onnx",
+      "sha256": "5f4f4182efefb66a578e8d1a6a013bce6957f044a446a80b935bd1d2f7765ca6",
+      "size_bytes": 12068437,
+      "license": "MIT (code and weights, CPJKU/beat_this). Some training audio is copyrighted or under limited Creative Commons licenses; assess whether that matters for your use.",
+      "redistribution": "allowed (MIT); keep the license notice",
+      "recipe": "beat-this-export",
+      "runtime": "onnxruntime-directml >=1.22,<1.25 (engine lock)",
+      "candidate_backends": ["cpu", "directml"],
+      "backend_notes": "CPU reference; DirectML only after a strict, profiled run and CPU parity per piece (>= 30 s)",
+      "disk_bytes": 12068437,
+      "est_ram_bytes": 314572800,
+      "est_vram_bytes": 1073741824
+    },
+    {
+      "id": "beat-this-small0-dynamic",
+      "name": "Beat This! small (small0), pieces under 30 s",
+      "version": "1.1.0+b95c8ab",
+      "feature": "beats and downbeats for clips under one 1500-frame chunk (ADR-0012)",
+      "required": false,
+      "fallback": "DSP beat tracker",
+      "status": "accepted",
+      "filename": "beat_this_small0.onnx",
+      "sha256": "bc45629cca16eb41f30c234d7e962d68e6ada810e3822e10039dc56f2f980987",
+      "size_bytes": 10390369,
+      "license": "MIT (code and weights, CPJKU/beat_this). Some training audio is copyrighted or under limited Creative Commons licenses; assess whether that matters for your use.",
+      "redistribution": "allowed (MIT); keep the license notice",
+      "recipe": "beat-this-export",
+      "runtime": "onnxruntime-directml >=1.22,<1.25 (engine lock)",
+      "candidate_backends": ["cpu"],
+      "backend_notes": "CPU only (DirectML cannot run the dynamic export)",
+      "disk_bytes": 10390369,
+      "est_ram_bytes": 314572800,
+      "est_vram_bytes": 0
+    },
+    {
+      "id": "panns-mobilenetv1-audioset",
+      "name": "PANNs MobileNetV1 (AudioSet)",
+      "version": "mAP0.389+d2f4b8c",
+      "feature": "instrument, vocal and genre tags (ADR-0013)",
+      "required": false,
+      "fallback": "tags shown as unavailable",
+      "status": "accepted",
+      "filename": "panns_mobilenetv1.onnx",
+      "sha256": "0dfb5d1b1a32f92c465f18b16acf43d827e2b2d3d44eff6e149d0f07f38b7544",
+      "size_bytes": 19383221,
+      "license": "CC BY 4.0 (weights, Zenodo 3987831); code MIT (qiuqiangkong/audioset_tagging_cnn). Trained on AudioSet (YouTube audio); AudioSet labels CC BY 4.0 (Google).",
+      "redistribution": "allowed with attribution (CC BY 4.0, see docs/MODELS.md)",
+      "recipe": "panns-export",
+      "runtime": "onnxruntime-directml >=1.22,<1.25 (engine lock)",
+      "candidate_backends": ["cpu", "directml"],
+      "backend_notes": "CPU reference; DirectML only after a strict, profiled run and CPU parity per piece",
+      "disk_bytes": 19383221,
+      "est_ram_bytes": 209715200,
+      "est_vram_bytes": 134217728
+    },
+    {
+      "id": "crema-chord",
+      "name": "CREMA structured chord model (d46b867)",
+      "version": "d46b867",
+      "feature": "chords, experimental and opt-in (ADR-0014, --chord-engine crema)",
+      "required": false,
+      "fallback": "DSP chord recognizer (default)",
+      "status": "experimental",
+      "filename": "crema_chord.onnx",
+      "sha256": "21a6ea796b0a42da2775ed6f3419f1a3e50cf3527a96094ed489d21324179253",
+      "size_bytes": 2118013,
+      "license": "BSD-2-Clause (bmcfee/crema, Copyright (c) 2017, Brian McFee; the weights are part of the repository). Trained on Isophonics, Billboard, RWC-Pop and uspop2002 annotations.",
+      "redistribution": "allowed (BSD-2-Clause); keep the copyright notice",
+      "recipe": "crema-export",
+      "runtime": "onnxruntime-directml >=1.22,<1.25 (engine lock), CPU EP",
+      "candidate_backends": ["cpu"],
+      "backend_notes": "CPU only (DirectML is ~200x slower for its GRUs)",
+      "disk_bytes": 2118013,
+      "est_ram_bytes": 157286400,
+      "est_vram_bytes": 0
+    }
+  ]
+}

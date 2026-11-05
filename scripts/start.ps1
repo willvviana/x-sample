@@ -18,6 +18,8 @@ if (-not (Test-Path "$root\ui\dist\index.html")) {
     }
 }
 
-$serveArgs = @("run", "--project", "$root\engine", "xsample", "serve", "--port", $Port)
+# `python -m` instead of the generated xsample.exe launcher: Windows Application Control can
+# block freshly generated unsigned launchers in a new virtual environment.
+$serveArgs = @("run", "--project", "$root\engine", "python", "-m", "xsample.cli", "serve", "--port", $Port)
 if (-not $NoBrowser) { $serveArgs += "--open" }
 uv @serveArgs

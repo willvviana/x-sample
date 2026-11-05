@@ -1,0 +1,20 @@
+# Check out LF everywhere, whatever core.autocrlf says. Git for Windows defaults to
+# autocrlf=true, which turned a fresh clone into CRLF and failed Prettier's check (migration
+# rehearsal, 2026-11-04). PowerShell 5.1, Python, Node and ruff all accept LF.
+* text=auto eol=lf
+
+# Windows batch files need CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary formats (git-ignored except small licensed fixtures; listed so Git never converts them).
+*.wav binary
+*.flac binary
+*.mp3 binary
+*.ogg binary
+*.m4a binary
+*.onnx binary
+*.png binary
+*.ico binary
+*.zip binary
+*.xsbackup binary

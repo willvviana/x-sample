@@ -22,7 +22,7 @@ export default defineConfig({
     command: [
       `node -e "require('fs').rmSync('.e2e-data',{recursive:true,force:true})"`,
       "npm run build",
-      `uv run --project ../engine xsample serve --port ${E2E_PORT} --ui-dist dist --data-dir .e2e-data --projects-dir .e2e-data/projects --enable-test-tasks --log-level warning`,
+      `uv run --project ../engine python -m xsample.cli serve --port ${E2E_PORT} --ui-dist dist --data-dir .e2e-data --projects-dir .e2e-data/projects --enable-test-tasks --log-level warning`,
     ].join(" && "),
     url: `http://127.0.0.1:${E2E_PORT}/api/health`,
     env: { XSAMPLE_TOKEN: E2E_TOKEN },

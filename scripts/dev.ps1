@@ -10,7 +10,7 @@ $token = [Convert]::ToBase64String($bytes).TrimEnd("=").Replace("+", "-").Replac
 
 $env:XSAMPLE_TOKEN = $token
 $engine = Start-Process -PassThru -NoNewWindow -FilePath "uv" `
-    -ArgumentList @("run", "--project", "`"$root\engine`"", "xsample", "serve", "--port", $Port)
+    -ArgumentList @("run", "--project", "`"$root\engine`"", "python", "-m", "xsample.cli", "serve", "--port", $Port)
 Remove-Item Env:XSAMPLE_TOKEN
 
 try {
