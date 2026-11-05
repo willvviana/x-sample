@@ -361,6 +361,7 @@ Limitations:
 | 2026-11-05 | A (offline, shared package caches) | This PC (Ryzen 7 3700X, RX 5700 XT) | M1–M11, the 6th run started (`migration-acceptance.ps1 -Offline -OverlayPatch -StateBackup`) | **All pass** | Rehearsal, **not a readiness claim** (see below) |
 | 2026-11-05 | A (offline, shared package caches), **pushed commit** | This PC | M1–M11 against a fresh clone of `origin/dev/v0.2.0` at `01ea195`, no patch, 0 changed files | **13 of 14 pass; M9 fails on mypy only** | `mypy`: "Failed to spawn … An Application Control policy has blocked this file. (os error 4551)", exit 2. Not a checkpoint (see below) |
 
+| 2026-11-05 | A (offline, shared package caches), **pushed commit** | This PC | M1-M11 against a fresh clone of `origin/dev/v0.2.0` at `a58d27d`, no patch, 0 changed files | **All pass (0 failed, 0 skipped)** | **Level A only; Level B (Windows Sandbox) and Level C (new PC) are pending.** Not a migration-readiness claim |
 Pushed-commit run (`01ea195`) details:
 - **Passed:** M1 (0 changed files), M2 (22 s, rerun 10 s), M3 (restore plus tamper rejection), M4–M8, M10 (`HEAD` = `01ea195`), M11.
 - **M9 steps:** pytest 329 passed (13 deselected), `-m gpu` 11 passed, ruff check and format clean, `npm run check` pass, e2e 15 passed, **mypy exit 2**.
@@ -376,6 +377,16 @@ Pushed-commit run (`01ea195`) details:
   - It is not in `01ea195`, so the run against that commit has no protection from the block.
 - **Consequence:** the gate is **not** passed, and `01ea195` is **not** recorded in `docs/CHECKPOINTS.md`. The fix is committed separately, and Level A is re-run against that commit (next section row).
 - **Evidence:** `%LOCALAPPDATA%\X-Sample\migration-reports\2026-11-05-level-A\origin-run-01ea195\`.
+
+Pushed-commit run (`a58d27d`, the gate fix) details:
+- **Result:** M1-M11 all pass. Fresh clone of GitHub `origin/dev/v0.2.0`, no patch, no uncommitted files; offline on the shared package caches; state restored from a verified `.xsbackup`.
+- **M2:** setup 25 s, rerun 11 s with no changes. **M3:** models restored and hash-verified, tampered file rejected. **M6:** strict DirectML probe passed on the AMD Radeon RX 5700 XT.
+- **M9:** pytest 351 passed (13 deselected), `-m gpu` 11 passed, ruff check and format clean, mypy clean (64 files), `npm run check` pass, e2e 15 passed. Every gate tool ran through `xsample gate run` (pytest and mypy via `python -m`, ruff via its launcher).
+- **M10:** `HEAD` = `a58d27d`. **M11:** no media or model files, no secret-like content, no assistant config, no user paths.
+- **Scope:** Level A only (same machine). **Level B (Windows Sandbox) and Level C (new PC) have not been run.** This is not a claim that migration is ready.
+- **Still open:** the run-5 `python -m mypy` error ("Failed to find builtin module mypy_extensions") remains unexplained and has not reproduced. The failed `01ea195` run above is kept as recorded; `01ea195` is not a checkpoint.
+- **Evidence:** `%LOCALAPPDATA%\X-Sample\migration-reports\2026-11-05-level-A\origin-run-a58d27d\`.
+- **Checkpoint:** approved by the owner and recorded in `docs/CHECKPOINTS.md`.
 
 Run 6 details:
 - **Setup and restore:** M2 setup took 25 s, the rerun 11 s and changed nothing. M3 restored the four models from a verified `.xsbackup`, and a tampered file was rejected. M8 restored a project twice; the second restore left everything unchanged.
