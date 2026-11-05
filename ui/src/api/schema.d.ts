@@ -418,6 +418,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/placements": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Place Sources */
+    post: operations["place_sources_api_project_placements_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/import": {
     parameters: {
       query?: never;
@@ -1607,6 +1624,53 @@ export interface components {
        * @default 0
        */
       at: number;
+    };
+    /** PlacedClip */
+    PlacedClip: {
+      /** Source Id */
+      source_id: string;
+      /** Track Id */
+      track_id: string;
+      /** Clip Id */
+      clip_id: string;
+      /** Timeline Start */
+      timeline_start: number;
+      /** Duration */
+      duration: number;
+      /** Stem */
+      stem: string | null;
+      /** Publishable */
+      publishable: boolean | null;
+      /** Publishing Blockers */
+      publishing_blockers: string[];
+    };
+    /** PlacementItem */
+    PlacementItem: {
+      /** Source Id */
+      source_id: string;
+      /** Track Id */
+      track_id?: string | null;
+      /** Name */
+      name?: string | null;
+    };
+    /**
+     * PlacementRequest
+     * @description Place whole sources on tracks; every item starts at `at`, so stems stay in sync.
+     */
+    PlacementRequest: {
+      /**
+       * At
+       * @default 0
+       */
+      at: number;
+      /** Items */
+      items: components["schemas"]["PlacementItem"][];
+    };
+    /** PlacementResult */
+    PlacementResult: {
+      /** Placed */
+      placed: components["schemas"]["PlacedClip"][];
+      project: components["schemas"]["ProjectView"];
     };
     /** ProbeRecord */
     ProbeRecord: {
@@ -3233,6 +3297,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  place_sources_api_project_placements_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlacementRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PlacementResult"];
         };
       };
       /** @description Validation Error */

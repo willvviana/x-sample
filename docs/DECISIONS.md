@@ -304,6 +304,13 @@ Template:
   9. **Integrity in the listing.** The default listing checks existence and size; `verify=true` re-hashes each stem (uncached). The cheap check cannot see a same-size, mtime-preserving edit (see ADR-0020 note 4).
 - Consequences: the UI (S4) only displays what the engine states. Garbage collection of unreferenced stem files remains future work; no route deletes files.
 
+## ADR-0022 — Placing existing sources on tracks: one atomic, sample-exact edit
+- Status: Accepted by the owner (approach approved 2026-11-05); implemented as S4-1.
+- Date: 2026-11-05
+- Context: Importing is the only way a source got a clip. Separated stems are sources that already exist, so the editor needs to put them (and any other source) on the timeline without copying or processing audio.
+- Decision: `POST /api/project/placements` takes `{at, items:[{source_id, track_id?, name?}]}` (1-16 items, strict fields, integer samples). Every item starts at `at` with `source_in = 0` and the full decoded length, so stems of one run, which share the parent's length, are aligned to the sample. The whole request is one `ProjectService.edit` (all or nothing, history entry `source.place`). Files are checked before the edit: a missing or damaged source, a stem whose full SHA-256 no longer matches (never the preview memo), or a source that needs rebuilding is a 409; the edit re-checks that the project and each source's audio are the ones that were checked, so a concurrent change cannot slip in. Overlap on an explicit track is refused; without `track_id` a new track is created (default name `stem (parent)` for stems). The clip only refers to the source, so provenance and the license snapshot stay with the source; the response reports each stem's `publishable` and blockers for display. No manifest change: format 4 and older projects work unchanged.
+- Consequences: the editor can group stems by `derived.parent_source_id` without storing groups. Local export is not affected; publishing gates remain separate (S7).
+
 ## Backlog (decisions not yet made)
 - Desktop packaging: Tauri vs Electron vs browser-only.
 - Specific models per feature (separation, transcription, voice conversion, generation) and their licenses.

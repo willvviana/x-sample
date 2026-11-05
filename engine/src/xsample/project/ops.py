@@ -6,6 +6,7 @@ a history entry. Callers persist with `store.save_project`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -346,6 +347,75 @@ def place_sample(p: Project, sample_id: str, track_id: str | None, at: int) -> C
     p.clips.append(clip)
     log(p, "sample.place", sample=sample_id, clip=clip.id, track=track_id, at=at)
     return clip
+
+
+def place_sources(
+    p: Project,
+    items: Sequence[tuple[str, str | None, str | None]],
+    at: int,
+    expected_pcm: dict[str, str],
+) -> list[tuple[Clip, Source]]:
+    """Put whole sources on tracks, all starting at `at` (sample exact, one edit).
+
+    `items` are (source id, track id or None for a new track, track name). A clip covers the
+    full decoded length from source sample 0, so stems of one run, which share the parent's
+    length, line up to the sample. Nothing is copied or processed: the clip refers to the
+    source, so provenance and license snapshots stay where they are. `expected_pcm` pins the
+    audio the caller verified; a source that changed in between is refused.
+    """
+    if at < 0:
+        raise ProjectError("A clip cannot start before time zero")
+    if not items:
+        raise ProjectError("Nothing to place")
+    placed: list[tuple[Clip, Source]] = []
+    for source_id, track_id, name in items:
+        try:
+            source = p.source(source_id)
+        except KeyError as exc:
+            raise ProjectNotFoundError("Source not found") from exc
+        if source.media is None:
+            raise ProjectError(f"Audio for '{source.original_name}' needs to be rebuilt first")
+        if expected_pcm.get(source_id) != source.media.pcm_sha256:
+            raise ConflictError(f"'{source.original_name}' changed while it was being placed")
+        frames = source.media.frames
+        if track_id is None:
+            label = name or (
+                f"{source.derived.stem} ({_stem(_parent_name(p, source))})"
+                if source.derived is not None
+                else _stem(source.original_name)
+            )
+            track_id = add_track(p, label).id
+        else:
+            try:
+                track_by_id(p, track_id)
+            except ProjectError as exc:
+                raise ProjectNotFoundError("Track not found") from exc
+            _check_free(p, track_id, at, at + frames)
+        clip = Clip(
+            id=new_id("clp"),
+            track_id=track_id,
+            source_id=source_id,
+            source_in=0,
+            timeline_start=at,
+            duration=frames,
+            time_map=unity_time_map(0, at, frames),
+        )
+        p.clips.append(clip)  # appended now so a later item on the same track sees it
+        placed.append((clip, source))
+    log(
+        p,
+        "source.place",
+        at=at,
+        items=[{"source": s.id, "clip": c.id, "track": c.track_id} for c, s in placed],
+    )
+    return placed
+
+
+def _parent_name(p: Project, stem: Source) -> str:
+    parent = next(
+        (o for o in p.sources if stem.derived and o.id == stem.derived.parent_source_id), None
+    )
+    return parent.original_name if parent is not None else "stem"
 
 
 # --- render plans -----------------------------------------------------------------------------

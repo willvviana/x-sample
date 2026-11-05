@@ -64,7 +64,15 @@ def import_source(client: TestClient, auth: dict[str, str], path: Path) -> str:
     assert r.status_code == 202, r.text
     job = wait_for_job(client, r.json()["id"], auth)
     assert job["state"] == "succeeded", job
-    return str(job["result"]["source"]["id"])
+    source_id = str(job["result"]["source"]["id"])
+    # The job is "succeeded" a moment before the engine has applied it to the project.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        view = client.get("/api/project", headers=auth).json()
+        if view and any(s["id"] == source_id for s in view["sources"]) and view["clips"]:
+            return source_id
+        time.sleep(0.02)
+    raise AssertionError("the imported source never reached the project")
 
 
 @pytest.fixture

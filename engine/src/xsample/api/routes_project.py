@@ -18,6 +18,7 @@ from xsample.project import layout, ops
 from xsample.project.model import Project
 from xsample.project.store import ProjectError
 from xsample.project.view import ProjectView
+from xsample.separation.provenance import blockers_for_derived
 
 if TYPE_CHECKING:
     from xsample.api.app import EngineState
@@ -160,6 +161,30 @@ def build_router(state: EngineState) -> APIRouter:
     def place_sample(sample_id: str, req: schemas.PlaceRequest) -> ProjectView:
         svc.edit(lambda p: ops.place_sample(p, sample_id, req.track_id, req.at))
         return svc.view_required()
+
+    @api.post(
+        "/project/placements",
+        response_model=schemas.PlacementResult,
+        tags=["editing"],
+    )
+    def place_sources(req: schemas.PlacementRequest) -> schemas.PlacementResult:
+        placed = svc.place_sources([(i.source_id, i.track_id, i.name) for i in req.items], req.at)
+        out: list[schemas.PlacedClip] = []
+        for clip, source in placed:
+            blockers = blockers_for_derived(source.derived) if source.derived else []
+            out.append(
+                schemas.PlacedClip(
+                    source_id=source.id,
+                    track_id=clip.track_id,
+                    clip_id=clip.id,
+                    timeline_start=clip.timeline_start,
+                    duration=clip.duration,
+                    stem=source.derived.stem if source.derived else None,
+                    publishable=(not blockers) if source.derived else None,
+                    publishing_blockers=blockers,
+                )
+            )
+        return schemas.PlacementResult(placed=out, project=svc.view_required())
 
     # --- import (streamed upload) -------------------------------------------------------------
 

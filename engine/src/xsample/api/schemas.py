@@ -6,6 +6,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from xsample.project.view import ProjectView
+
 BackendState = Literal["available", "unavailable", "unknown"]
 JobStateName = Literal["queued", "running", "cancelling", "succeeded", "failed", "cancelled"]
 
@@ -200,6 +202,37 @@ class SamplePatch(_Req):
 class PlaceRequest(_Req):
     track_id: str | None = None
     at: Sample = 0
+
+
+class PlacementItem(_Req):
+    source_id: str = Field(pattern=r"^src_[0-9a-f]{12}$")
+    # None: a new track is created for this source. Otherwise an existing track.
+    track_id: str | None = Field(default=None, min_length=1, max_length=64)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+class PlacementRequest(_Req):
+    """Place whole sources on tracks; every item starts at `at`, so stems stay in sync."""
+
+    at: Sample = 0
+    items: list[PlacementItem] = Field(min_length=1, max_length=16)
+
+
+class PlacedClip(BaseModel):
+    source_id: str
+    track_id: str
+    clip_id: str
+    timeline_start: int
+    duration: int
+    stem: str | None  # the stem name when the source is a separated stem
+    # None for ordinary audio; for a stem, whether audio made from it may be published.
+    publishable: bool | None
+    publishing_blockers: list[str]
+
+
+class PlacementResult(BaseModel):
+    placed: list[PlacedClip]
+    project: ProjectView
 
 
 class ExportRequest(_Req):

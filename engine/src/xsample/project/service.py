@@ -6,20 +6,48 @@ import json
 import logging
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 
 from xsample.audio.render import RenderPlan
 from xsample.config import EngineSettings
 from xsample.project import integrity, layout, ops, store
-from xsample.project.model import ExportRecord, Media, ProcessingRecord, Project, Source
-from xsample.project.store import ProjectError, ProjectLock, ProjectNotFoundError, now_iso
-from xsample.project.view import ProjectView, build_view
+from xsample.project.model import (
+    Clip,
+    ExportRecord,
+    Media,
+    ProcessingRecord,
+    Project,
+    Source,
+)
+from xsample.project.store import (
+    ConflictError,
+    ProjectError,
+    ProjectLock,
+    ProjectNotFoundError,
+    now_iso,
+)
+from xsample.project.view import ProjectView, build_view, source_status
 
 log = logging.getLogger("xsample.project")
 T = TypeVar("T")
 MAX_RECENT = 20
+
+
+def _placement_problem(root: Path, source: Source) -> str | None:
+    """Why a source's audio cannot be put on the timeline, or None if it can."""
+    status = source_status(root, source)
+    if status == "missing_original":
+        return "its file is missing"
+    if status == "damaged":
+        return "its file is damaged"
+    if status == "needs_rebuild":
+        return "its audio must be rebuilt first"
+    if source.derived is not None:
+        # A stem is verified in full (never from the memo): placement is a kept edit.
+        return integrity.stem_problem(root, source, full=True, cached=False)
+    return None
 
 
 class NoProjectOpenError(ProjectError):
@@ -145,6 +173,38 @@ class ProjectService:
         with self._lock:
             root, project = self._current()
             return fn(root, project)
+
+    def place_sources(
+        self, items: Sequence[tuple[str, str | None, str | None]], at: int
+    ) -> list[tuple[Clip, Source]]:
+        """Place whole sources (stems included) on tracks, all at `at`, in one edit.
+
+        The files are checked first (outside the lock, since a stem is hashed in full); the edit
+        re-checks that the project and each source's audio are the ones that were checked.
+        """
+        with self._lock:
+            root, project = self._current()
+            project_id = project.id
+            sources: dict[str, Source] = {}
+            for source_id, _track, _name in items:
+                try:
+                    sources[source_id] = project.source(source_id).model_copy(deep=True)
+                except KeyError:
+                    raise ProjectNotFoundError("Source not found") from None
+        expected: dict[str, str] = {}
+        for source in sources.values():
+            problem = _placement_problem(root, source)
+            if problem is not None:
+                raise ConflictError(f"'{source.original_name}' cannot be placed: {problem}")
+            assert source.media is not None
+            expected[source.id] = source.media.pcm_sha256
+
+        def change(p: Project) -> list[tuple[Clip, Source]]:
+            if p.id != project_id:
+                raise ConflictError("The project changed while the audio was being placed")
+            return ops.place_sources(p, items, at, expected)
+
+        return self.edit(change)
 
     def mix_plan(self) -> RenderPlan:
         return self.read(lambda root, p: ops.mix_plan(p, root, cached=True))  # preview
