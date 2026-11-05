@@ -1,5 +1,15 @@
-# --- Claude Code: keep personal settings local, share .mcp.json ---
-.claude/settings.local.json
+# --- Assistant / agent configuration: local only (owner's decision 2026-11-04). ---
+# Older commits still contain earlier copies; history is not rewritten. Project rules live in
+# docs/DEVELOPMENT.md; these files travel in backups (category assistant-config).
+CLAUDE.md
+AGENTS.md
+.claude/
+.codex/
+.mcp.json
+
+# --- Backups and migration runs (private data; docs/MIGRATION.md) ---
+*.xsbackup
+*.xsbackup.*
 
 # --- Python ---
 __pycache__/

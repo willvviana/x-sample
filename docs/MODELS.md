@@ -8,6 +8,7 @@ Nothing in this file is downloaded automatically. Downloads need explicit approv
 | Model | Use | Weights license | Files | Notes |
 |---|---|---|---|---|
 | Beat This! small0 (CPJKU) | beats, downbeats | MIT (code + weights); some training audio copyrighted / limited CC | 2 ONNX exports, 12.1 + 10.4 MB, SHA-256 pinned in `beat_model.PINNED` | ADR-0012. Trained on GuitarSet (+15 sets), GTZAN held out. |
+| CREMA chord model (McFee & Bello 2017), bmcfee/crema d46b867 — **experimental, opt-in** | chords (+ key evidence) | **BSD-2-Clause** (weights in the repository) | 1 ONNX export rebuilt from `model.h5` without TensorFlow, 2.1 MB, SHA-256 pinned in `chord_model.PINNED`; `model.h5` SHA-256 `08b80e5b…a235` | ADR-0014. CPU only. Off unless `--chord-engine crema`. Trained on Isophonics, Billboard, RWC-Pop, uspop2002 annotations. Accuracy: `docs/EVALUATION.md` (0.70 chord target not met on held-out data). |
 | PANNs MobileNetV1 (Kong et al.) | instrument, vocal and genre tags | **CC BY 4.0** (weights, Zenodo 3987831); code MIT (`audioset_tagging_cnn` d2f4b8c); torchlibrosa 0.1.0 MIT (export only) | 1 ONNX export, 19.4 MB, SHA-256 pinned in `tagger.PINNED`; checkpoint SHA-256 `5f1d0943…271f` | ADR-0013. Trained on AudioSet (YouTube audio; labels CC BY 4.0). Accuracy and limits: `docs/EVALUATION.md`. |
 
 ### Attribution (CC BY 4.0)
@@ -83,7 +84,7 @@ entries marked *unverified* need checking before any approval.
 | Candidate | Task | License | Training data (provenance) | Download / runtime | Fits Windows + 3700X + RX 5700 XT? | Expected benefit / limits | Independent of our eval data? |
 |---|---|---|---|---|---|---|---|
 | Beat This! **final0** (CPJKU) | beats, downbeats | MIT (code + weights, same as small0) | same 16 sets as small0 (incl. GuitarSet, Harmonix, RWC; YouTube/commercial audio in some) | ~80 MB (20.3 M params) checkpoint → ONNX via the existing isolated export | Yes: same graph family as small0, same verification path; several times the compute per chunk (to be measured) | The paper reports a somewhat higher GTZAN F for the full model than for the small one; may close part of the 0.74 → 0.85 held-out beat gap. Does not address metrical level (2:3) by itself | MusicNet, BabySlakh: yes. GuitarSet: no |
-| CREMA chord model (McFee & Bello 2017), bmcfee/crema@d46b867 | chords: 170-class tag (12 roots × 14 qualities + N, X), root, bass, pitches | **BSD-2-Clause** (repository LICENSE; the weights are committed in the repository, no separate license) — verified 2026-10-29 | Isophonics, Billboard, RWC-Pop, uspop2002 (~1200 commercial pop/rock tracks; annotations only) | 6.4 MB Keras 2.2.2 HDF5; rebuilt without TensorFlow as a 2.1 MB ONNX graph (TensorFlow and numba DLLs are blocked by Application Control here); front end = harmonic CQT (needs a NumPy re-implementation) | **Tested** (EVALUATION.md): CPU 0.2 s / 10 min, +68 MiB; DirectML strict and fallback-free but 45 s / 10 min (sequential GRU) → CPU only | GuitarSet maj/min 0.43 → 0.62 (held-out player), synthetic 0.86 → 0.94, Winterreise 0.67 → 0.68; frame-level boundaries | GuitarSet, Winterreise, synthetic: yes |
+| CREMA chord model (McFee & Bello 2017), bmcfee/crema@d46b867 | chords: 170-class tag (12 roots × 14 qualities + N, X), root, bass, pitches | **BSD-2-Clause** (repository LICENSE; the weights are committed in the repository, no separate license) — verified 2026-10-29 | Isophonics, Billboard, RWC-Pop, uspop2002 (~1200 commercial pop/rock tracks; annotations only) | 6.4 MB Keras 2.2.2 HDF5; rebuilt without TensorFlow as a 2.1 MB ONNX graph (TensorFlow and numba DLLs are blocked by Application Control here); front end = harmonic CQT (needs a NumPy re-implementation) | **Integrated as experimental opt-in** (ADR-0014): CPU 0.2 s / 10 min (+3.5 s NumPy HCQT incl. decode); DirectML strict and fallback-free but 45 s / 10 min (sequential GRU) → CPU only | GuitarSet maj/min 0.43 → 0.62 (held-out player), synthetic 0.86 → 0.94, Winterreise 0.67 → 0.68; frame-level boundaries | GuitarSet, Winterreise, synthetic: yes |
 | BTC (Park et al., ISMIR 2019) | chords (majmin or 170 classes) | code MIT; **weights' license not stated** upstream (a third-party conversion is CC BY-NC-SA) | Isophonics, Robbie Williams, UsPop2002 | ~12 MB *unverified*; PyTorch → ONNX | Yes (transformer, small) | Similar to CREMA; bidirectional attention gives stable segments | GuitarSet: yes. **Blocked until the weights' license is confirmed** |
 | NNLS-chroma-style front end (Mauch & Dixon 2010), re-implemented | chroma for key/chords | algorithm (paper); the Vamp plugin is GPL — do not copy code | none (no training) | no download; NumPy | Yes | Tuning estimation, log-frequency spectrogram, note-salience by NNLS against harmonic templates — reduces partials and fixed resonances leaking into chroma. Moderate effort; gains uncertain | n/a |
 | madmom / Essentia chord, key, beat models | — | **non-commercial** (CC BY-NC-SA) | — | — | — | **Excluded** | — |
@@ -98,3 +99,42 @@ entries marked *unverified* need checking before any approval.
 | Medley-solos-DB 1.2 (Zenodo 3464194) | 3 s solo clips: piano, violin, tenor sax, **female singer**, … | CC BY 4.0 | one 7.9 GB `.tar.gz`, no selective fetch | solo instrument / singing recall (not mixtures) | derived from MedleyDB (some tracks may be on YouTube) |
 | GuitarSet **hex-pickup mix** audio | the same 48 takes we hold, recorded via pickup instead of the mic | CC BY 4.0 | range-fetch from `audio_mono-pickup_mix.zip` | separates the mic/body-resonance bias from the analyzer (see EVALUATION) | same items — diagnostic only, not new evidence |
 | Harmonix Set, GTZAN, Isophonics, Billboard, MUSDB18, MedleyDB, MoisesDB, IRMAS | — | audio copyrighted, no clear license, or non-commercial | — | — | Harmonix and others are also in Beat This!'s training set. **Not proposed** |
+
+## v1.0.0 candidates (research 2026-11-04, nothing downloaded)
+
+Context: `docs/V1_PLAN.md` §4. Licenses below come from memory of the projects' published terms. **Every entry is *unverified* until its license file has been read again at approval time.** Commercial use matters because the output is meant for a monetized channel (requirement 14).
+
+| Need | Candidate | License (to verify) | Size / runtime | Fit on the reference machine | Verdict |
+|---|---|---|---|---|---|
+| Separation | HTDemucs / htdemucs_ft (Meta, `demucs` repo) | MIT (code and weights) | ~80 MB (ft: 4 × ~80 MB); PyTorch → ONNX in an isolated venv, STFT/iSTFT in NumPy outside the graph | Transformer + conv; DirectML expected to work but unmeasured; CPU is the reference | **Recommended** (week-1 spike) |
+| Separation | BS-/Mel-Band RoFormer community checkpoints | code MIT; weights vary, often unstated | 100–600 MB | heavier attention | Blocked until weight licenses are clear |
+| Separation | UVR MDX-Net / "karaoke" (lead vs backing vocals) | varies per model | ~30–60 MB ONNX | ONNX available | Possible for vocal layers; per-model license check |
+| Stretch / pitch | Signalsmith Stretch (C++), Python binding | MIT (library); binding to verify | small native lib | CPU | **Recommended** |
+| Stretch / pitch | Rubber Band | GPL-2.0 or commercial | — | CPU | Excluded unless the GPL or commercial terms are accepted |
+| Note transcription | Basic Pitch (Spotify) | Apache-2.0 (ships ONNX) | ~1 MB model | CPU/DirectML | **Recommended** |
+| Vocal F0 | RMVPE / torchcrepe / FCPE | MIT (to verify each) | 10–200 MB | CPU/DirectML | Candidate |
+| Instrument rendering | FluidSynth + GeneralUser GS / FluidR3_GM SoundFonts | LGPL-2.1 (dynamic link); SoundFonts: permissive / MIT (to verify) | DLL + 30–150 MB SF2 | CPU | **Recommended** |
+| Language model (agent, lyric rewriting) | Phi-4-mini-instruct, ONNX int4 DirectML (onnxruntime-genai-directml) | MIT | ~2.5 GB | fits 8 GB; **package may conflict with `onnxruntime-directml` (same module) — verify before approval** | **Recommended first** |
+| Language model | Qwen2.5-7B / Qwen3-8B Instruct GGUF Q4 via llama.cpp (Vulkan) | Apache-2.0 / llama.cpp MIT | ~4.7–5 GB | Vulkan on RDNA1 to measure; first native Vulkan runner (ADR-0003) | Fallback |
+| ASR / lyrics | Whisper large-v3-turbo / small via whisper.cpp | MIT (weights and code) | 0.5–1.6 GB | Vulkan/CPU | **Recommended**; accuracy on singing unknown |
+| ASR alignment | wav2vec2 CTC (English, e.g. base-960h) | Apache-2.0 | ~360 MB | CPU | Candidate; MMS aligner excluded (CC BY-NC) |
+| Generative audio | Stable Audio Open Small / 1.0 | Stability AI Community License (commercial below a revenue threshold; gated download) | 341 M / 1.1 B params | DiT + VAE + T5; DirectML unproven; ~11 s / 47 s context; no vocals | Spike |
+| Generative audio | ACE-Step (v1 3.5 B; check newer releases) | Apache-2.0 | ~7 GB+ bf16 | CUDA-first; DirectML/RDNA1 export unproven; may not fit 8 GB | Spike; **high risk** |
+| Generative audio | MusicGen / AudioGen | weights CC BY-NC 4.0 | — | — | **Excluded** (non-commercial) |
+| Generative audio | YuE | Apache-2.0 | 7 B + 1 B | far too slow on this hardware | Not proposed |
+| Symbolic generation | Anticipatory Music Transformer | Apache-2.0 | ~360 M | CPU/DirectML | Optional for the MIDI-first arranger |
+| Singing synthesis | DiffSinger / OpenUtau voicebanks | Apache-2.0 code; voicebank licenses vary | — | — | Spike; consent and voicebank license required |
+| Voice conversion | RVC-class | MIT code; base models' training provenance unclear | — | — | Spike; **license and consent risk** |
+| Voice conversion | Seed-VC | GPL-3.0 (to verify) | — | — | Copyleft concern |
+| Evaluation | MS-CLAP (text–audio score) | MIT (to verify) | ~0.7 GB | CPU/DirectML | Candidate, weak evidence only |
+
+### Approvals requested for weeks 0–1 (nothing fetched yet)
+
+1. HTDemucs `htdemucs` checkpoint (~80 MB), plus a temporary export venv with torch CPU and `demucs` (as for ADR-0012).
+2. BabySlakh stems: a re-fetch of the 883 MB CC BY 4.0 archive, keeping the stems, to measure SDR.
+3. A Signalsmith Stretch binding (new engine dependency).
+4. FluidSynth (DLL + Python binding, new dependency) and one SoundFont (GeneralUser GS or FluidR3_GM).
+5. Basic Pitch (Apache-2.0 ONNX model file).
+6. LLM spike: Phi-4-mini int4 DirectML (~2.5 GB) with `onnxruntime-genai-directml` in an **isolated** venv first, to check the conflict; or Qwen2.5-7B Q4 GGUF + llama.cpp Vulkan binary.
+7. Generative-audio spike: Stable Audio Open Small (gated; license acceptance needed) and/or ACE-Step, in an isolated venv; results only, no integration without an ADR.
+8. Optional, later: Whisper weights + whisper.cpp; a licensed evaluation set with sung lyrics and with R&B labels (none identified yet with a commercial-compatible license).
