@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from xsample.audio.render import RenderPlan, Segment
-from xsample.project import layout
+from xsample.project import integrity, layout
 from xsample.project.model import (
     Clip,
     HistoryEntry,
@@ -203,6 +203,67 @@ def delete_clip(p: Project, clip_id: str) -> None:
     log(p, "clip.delete", clip=clip_id)
 
 
+# --- separated stems (ADR-0020) ---------------------------------------------------------------
+
+
+def add_separated_sources(p: Project, sources: list[Source], run: dict[str, Any]) -> list[str]:
+    """Register stems that are not yet in the project. Returns the ids that were added.
+
+    Idempotent: a stem with the same id (same parent audio, model, parameters and stem name)
+    is already there. One history entry names exactly what was added, which is what a future
+    undo would remove.
+    """
+    added: list[str] = []
+    for source in sources:
+        if source.derived is None:
+            raise ProjectError("Only separated stems can be added this way")
+        try:
+            p.source(source.id)
+        except KeyError:
+            p.sources.append(source)
+            added.append(source.id)
+    if added:
+        log(p, "separation.add", sources=added, **run)
+    return added
+
+
+def remove_separated_source(p: Project, source_id: str) -> Source:
+    """Remove a stem from the manifest. Its files stay on disk. Refused while anything uses it."""
+    try:
+        source = p.source(source_id)
+    except KeyError as exc:
+        raise ProjectError("Source not found") from exc
+    if source.derived is None:
+        raise ProjectError("Only separated stems can be removed this way")
+    users: list[str] = []
+    users += [f"clip {c.id}" for c in p.clips if c.source_id == source_id]
+    users += [f"sample '{s.name}'" for s in p.samples if s.source_id == source_id]
+    users += [
+        f"stem '{o.original_name}' made from it"
+        for o in p.sources
+        if o.derived is not None and o.derived.parent_source_id == source_id
+    ]
+    if source_id in p.analysis:
+        users.append("its analysis corrections")
+    if users:
+        raise ProjectError(
+            f"The stem '{source.original_name}' is still used by "
+            + ", ".join(users[:5])
+            + (" and more" if len(users) > 5 else "")
+            + "; remove those first"
+        )
+    p.sources = [s for s in p.sources if s.id != source_id]
+    log(
+        p,
+        "separation.remove",
+        source=source_id,
+        stem=source.derived.stem,
+        sha256=source.sha256,
+        parent=source.derived.parent_source_id,
+    )
+    return source
+
+
 # --- samples --------------------------------------------------------------------------------
 
 
@@ -272,7 +333,14 @@ def place_sample(p: Project, sample_id: str, track_id: str | None, at: int) -> C
 
 
 def _segment(
-    root: Path, p: Project, source_id: str, source_in: int, start: int, dur: int, gain: float
+    root: Path,
+    p: Project,
+    source_id: str,
+    source_in: int,
+    start: int,
+    dur: int,
+    gain: float,
+    cached: bool = False,
 ) -> Segment:
     source = p.source(source_id)
     if source.media is None:
@@ -280,23 +348,36 @@ def _segment(
     path = layout.resolve_inside(root, source.media.path)
     if not path.is_file():
         raise ProjectError(f"Audio for '{source.original_name}' is missing; rebuild it first")
+    if source.derived is not None:
+        integrity.ensure_intact(root, source, cached=cached)  # never use a damaged stem
     return Segment(str(path), source.media.channels, source_in, start, dur, gain)
 
 
-def mix_plan(p: Project, root: Path) -> RenderPlan:
-    """All audible clips: honours mute/solo and track gain."""
+def mix_plan(p: Project, root: Path, cached: bool = False) -> RenderPlan:
+    """All audible clips: honours mute/solo and track gain.
+
+    `cached` lets previews reuse a recent stem hash; exports leave it off and re-hash."""
     soloing = any(t.solo for t in p.tracks)
     gains = {t.id: t.gain for t in p.tracks if not t.muted and (t.solo or not soloing)}
     segments = tuple(
-        _segment(root, p, c.source_id, c.source_in, c.timeline_start, c.duration, gains[c.track_id])
+        _segment(
+            root,
+            p,
+            c.source_id,
+            c.source_in,
+            c.timeline_start,
+            c.duration,
+            gains[c.track_id],
+            cached,
+        )
         for c in p.clips
         if c.track_id in gains
     )
     return RenderPlan(p.sample_rate, segments)
 
 
-def sample_plan(p: Project, root: Path, sample_id: str) -> RenderPlan:
+def sample_plan(p: Project, root: Path, sample_id: str, cached: bool = False) -> RenderPlan:
     s = sample_by_id(p, sample_id)
     return RenderPlan(
-        p.sample_rate, (_segment(root, p, s.source_id, s.source_in, 0, s.duration, 1.0),)
+        p.sample_rate, (_segment(root, p, s.source_id, s.source_in, 0, s.duration, 1.0, cached),)
     )

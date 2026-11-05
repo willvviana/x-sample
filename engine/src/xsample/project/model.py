@@ -15,7 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # 2: adds `analysis` (user corrections to detected analysis, ADR-0011). Format-1 manifests load
 # unchanged (no corrections); they are written back as the current format.
 # 3: tag corrections may be kind "vocal" and may reject a detected tag (present=false).
-FORMAT_VERSION = 3
+# 4: `Source.derived` and origin "separation" (a stem separated from another source, ADR-0020).
+# Format 1-3 manifests load unchanged (no derivation) and are written back as 4.
+FORMAT_VERSION = 4
 MAX_CHORD_CORRECTIONS = 4000
 MAX_TAGS = 100
 MAX_TRACKS = 64
@@ -65,10 +67,43 @@ class Source(_M):
     channels: int = Field(gt=0)
     bit_depth: int | None = None
     bit_rate: int | None = None
-    origin: Literal["import", "recording"] = "import"
+    origin: Literal["import", "recording", "separation"] = "import"
     device: str | None = None
     imported_at: str
     media: Media | None = None
+    derived: Derivation | None = None
+
+    @model_validator(mode="after")
+    def _origin_matches_derivation(self) -> Source:
+        if (self.origin == "separation") != (self.derived is not None):
+            raise ValueError("origin 'separation' and a derivation go together")
+        return self
+
+
+class Derivation(_M):
+    """Where a derived source (a separated stem) came from, and under which rights.
+
+    The license evidence is a snapshot taken when the stem was made: it travels with the audio
+    so a later publishing check does not depend on the model still being installed.
+    """
+
+    kind: Literal["separation"] = "separation"
+    schema_version: int = 1
+    parent_source_id: str = Field(pattern=r"^src_[0-9a-f]{12}$")
+    parent_pcm_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    stem: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    provenance_key: str = Field(pattern=r"^[0-9a-f]{32}$")
+    pcm_sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="samples of this stem only")
+    model_id: str
+    model_version: str
+    model_identity: str
+    backend: str
+    segment_samples: int = Field(gt=0)
+    overlap: float = Field(ge=0.0, le=0.75)
+    resum_error_db: float | None = None
+    test_double: bool = False
+    license: dict[str, Any] = Field(default_factory=dict)
+    created_at: str
 
 
 class Anchor(_M):
@@ -262,6 +297,39 @@ def is_unity(clip: Clip) -> bool:
 # --- integrity --------------------------------------------------------------------------
 
 
+def _derived_problems(s: Source, sources: dict[str, Source]) -> list[str]:
+    """Rules for a separated stem. Its file is its own decoded audio: one copy, no cache."""
+    d = s.derived
+    assert d is not None
+    problems: list[str] = []
+    if d.parent_source_id not in sources:
+        problems.append(f"source {s.id}: its parent {d.parent_source_id} is not in the project")
+    else:
+        seen = {s.id}
+        cur = sources[d.parent_source_id]
+        while cur.derived is not None:
+            if cur.id in seen:
+                problems.append(f"source {s.id}: derivation cycle")
+                break
+            seen.add(cur.id)
+            nxt = sources.get(cur.derived.parent_source_id)
+            if nxt is None:
+                break
+            cur = nxt
+    if s.stored_path != f"sources/{s.sha256}.wav":
+        problems.append(f"source {s.id}: a stem is stored as sources/<sha256>.wav")
+    if s.media is None:
+        problems.append(f"source {s.id}: a stem always has its audio")
+    else:
+        if s.media.path != s.stored_path:
+            problems.append(f"source {s.id}: a stem's audio is its stored file")
+        if s.media.pcm_sha256 != d.pcm_sha256:
+            problems.append(f"source {s.id}: sample hash differs from its derivation")
+    if s.id != "src_" + d.provenance_key[:12]:
+        problems.append(f"source {s.id}: id does not match its provenance key")
+    return problems
+
+
 def integrity_problems(p: Project) -> list[str]:
     problems: list[str] = []
 
@@ -281,6 +349,8 @@ def integrity_problems(p: Project) -> list[str]:
     for s in p.sources:
         if s.media and s.media.sample_rate != p.sample_rate:
             problems.append(f"source {s.id}: media rate differs from the project rate")
+        if s.derived is not None:
+            problems.extend(_derived_problems(s, sources))
 
     def frames_of(source_id: str) -> int | None:
         src = sources.get(source_id)

@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 
 from xsample.audio.render import RenderPlan
 from xsample.config import EngineSettings
-from xsample.project import layout, ops, store
+from xsample.project import integrity, layout, ops, store
 from xsample.project.model import ExportRecord, Media, ProcessingRecord, Project, Source
 from xsample.project.store import ProjectError, ProjectLock, ProjectNotFoundError, now_iso
 from xsample.project.view import ProjectView, build_view
@@ -75,6 +75,7 @@ class ProjectService:
         self._root, self._project = root.resolve(), loaded.project
         self._recovered, self._file_lock = loaded.recovered_from_backup, file_lock
         self._remember(self._root, loaded.project.name)
+        self._recover_separations()
         return self.view_required()
 
     def close(self) -> None:
@@ -146,10 +147,12 @@ class ProjectService:
             return fn(root, project)
 
     def mix_plan(self) -> RenderPlan:
-        return self.read(lambda root, p: ops.mix_plan(p, root))
+        return self.read(lambda root, p: ops.mix_plan(p, root, cached=True))  # preview
 
     def sample_plan(self, sample_id: str) -> RenderPlan:
-        return self.read(lambda root, p: ops.sample_plan(p, root, sample_id))
+        return self.read(
+            lambda root, p: ops.sample_plan(p, root, sample_id, cached=True)
+        )  # preview
 
     def new_incoming_path(self, suffix: str) -> Path:
         root = self.root()
@@ -180,13 +183,174 @@ class ProjectService:
                 source_id = params["rebuild_source_id"]
 
                 def rebuild(p: Project) -> None:
-                    p.source(source_id).media = media
+                    target = p.source(source_id)
+                    if target.derived is not None and media.pcm_sha256 != target.derived.pcm_sha256:
+                        raise ProjectError(
+                            "The stem's samples differ from what was recorded; "
+                            "run the separation again"
+                        )
+                    target.media = media
                     ops.log(p, "source.rebuild", source=source_id)
 
                 self.edit(rebuild)
                 return
             source = Source(**result["source"], imported_at=now_iso(), media=media)
             self.edit(lambda p: ops.add_imported_source(p, source))
+
+    # --- separated stems (ADR-0020) ---------------------------------------------------------------
+
+    def apply_separation(self, result: dict[str, Any], params: dict[str, Any]) -> Any:
+        """Promote the staged stems of a finished `separate_audio` job into the open project.
+
+        Closed or different project: the staged stems are discarded and nothing else changes.
+        Nothing is added unless every stem verifies. Safe to repeat and to run concurrently.
+        """
+        from xsample.separation import job as sep_job
+        from xsample.separation import promote
+        from xsample.separation.disk import require_free
+
+        run_id = str(params["run_id"])
+        project_dir = Path(params["project_dir"])
+        report = promote.PromotionReport(run_id)
+        ids = ["src_" + str(e["provenance_key"])[:12] for e in result["stems"]]
+
+        def discard(why: str) -> promote.PromotionReport:
+            log.warning("separation %s discarded: %s", run_id, why)
+            sep_job.cleanup(project_dir, run_id)  # only this run's validated staging folder
+            report.discarded = True
+            return report
+
+        def all_present(root: Path, project: Project) -> bool:
+            have = {s.id: s for s in project.sources}
+            return all(
+                i in have and integrity.stem_problem(root, have[i], full=False) is None for i in ids
+            )
+
+        with self._lock:
+            if not self._same_project(params["project_dir"]):
+                return discard("the project is no longer open")
+            root, project = self._current()
+            project_id, rate = project.id, project.sample_rate
+            try:
+                parent = project.source(params["source_id"])
+            except KeyError:
+                discard("the source was removed")
+                raise promote.PromotionError("The audio this was separated from is gone") from None
+            if parent.media is None or parent.media.pcm_sha256 != params["media_sha256"]:
+                discard("the source audio changed")
+                raise promote.PromotionError("The audio changed while it was being separated")
+            if all_present(root, project):
+                report.existing = ids
+                sep_job.cleanup(root, run_id)
+                return report
+            parent_name = parent.original_name
+
+        try:
+            staged = promote.verify_staged(root, result, rate)  # reads files, no project lock
+        except promote.PromotionError:
+            with self._lock:
+                if (
+                    self._root == root
+                    and self._project is not None
+                    and all_present(root, self._project)
+                ):
+                    report.existing = ids  # another promotion of the same stems won the race
+                    sep_job.cleanup(root, run_id)
+                    return report
+            sep_job.cleanup(root, run_id)
+            raise
+
+        touched = False
+        try:
+            with self._lock:
+                if not self._same_project(params["project_dir"]) or self._project is None:
+                    return discard("the project closed while the stems were checked")
+                if self._project.id != project_id:
+                    return discard("a different project was opened")
+                root, project = self._current()
+                have = {s.id: s for s in project.sources}
+                in_project = {i for i in ids if i in have}
+                damaged = {
+                    i for i in in_project if integrity.stem_problem(root, have[i], full=True)
+                }
+                peaks_bytes = sum(
+                    s.staged_peaks.stat().st_size for s in staged if s.staged_peaks is not None
+                )
+                manifest_bytes = (root / layout.MANIFEST).stat().st_size
+                require_free(
+                    root, peaks_bytes + 4 * manifest_bytes, "adding the stems to the project"
+                )
+                touched = True
+                _placed, adopted, repaired = promote.place_files(
+                    staged, damaged=damaged, in_project=in_project, rate=rate
+                )
+                new = [
+                    s
+                    for s in promote.make_sources(staged, result, params, parent_name, rate)
+                    if s.id not in in_project
+                ]
+                if new:
+                    run = {
+                        "run_id": run_id,
+                        "parent": params["source_id"],
+                        "model": result["model"]["id"],
+                        "test_double": bool(result["test_double"]),
+                    }
+                    self.edit(lambda p: ops.add_separated_sources(p, new, run))
+                report.added = [s.id for s in new]
+                report.existing = sorted(in_project - damaged)
+                report.repaired = sorted(repaired)
+                report.adopted = sorted(adopted)
+                sep_job.cleanup(root, run_id)
+                return report
+        except BaseException:
+            if not touched:
+                sep_job.cleanup(project_dir, run_id)  # nothing was placed: drop the staged stems
+            raise
+
+    def remove_stem(self, source_id: str) -> None:
+        """Remove a separated stem from the project. Refused while anything uses it."""
+        self.edit(lambda p: ops.remove_separated_source(p, source_id))
+
+    def _recover_separations(self) -> None:
+        """Finish promotions that were interrupted after files were placed and before the edit.
+
+        Only runs whose files already sit in `sources/` are completed; other leftovers belong
+        to the staging sweep. Never prevents a project from opening.
+        """
+        from xsample.separation import job as sep_job
+        from xsample.separation import promote
+
+        try:
+            root = self.root()
+            base = sep_job.staging_root(root)
+            if not base.is_dir():
+                return
+            for child in sorted(base.iterdir()):
+                if not sep_job.RUN_ID.fullmatch(child.name) or not child.is_dir():
+                    continue
+                if child.is_symlink() or child.is_junction():
+                    continue
+                marker = child / sep_job.ACTIVE_MARKER
+                try:
+                    if marker.exists():
+                        marker.unlink()  # refused while a live worker holds it
+                except OSError:
+                    continue
+                result = promote.load_staged_result(root, child.name)
+                if result is None or not result.get("stems"):
+                    continue
+                if not any(promote.dest_paths(root, e)[0].is_file() for e in result["stems"]):
+                    continue
+                params = {
+                    "project_dir": str(root),
+                    "run_id": child.name,
+                    "source_id": result["source_id"],
+                    "media_sha256": result["stems"][0]["provenance"]["parent_pcm_sha256"],
+                }
+                self.apply_separation(result, params)
+        except Exception:
+            log.warning("could not recover interrupted separations", exc_info=True)
 
     def apply_export(self, result: dict[str, Any], params: dict[str, Any]) -> None:
         with self._lock:

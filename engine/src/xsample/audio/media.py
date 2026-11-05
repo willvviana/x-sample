@@ -129,6 +129,71 @@ def _store_original(incoming: Path, project: Path, sha: str) -> tuple[Path, bool
     return target, True
 
 
+def _rebuild_stem_in_place(
+    project: Path,
+    stored_path: str,
+    sample_rate: int,
+    progress: Callable[[float, str], None],
+    cancelled: Callable[[], bool],
+) -> dict[str, Any]:
+    """Describe a separated stem and rebuild its waveform data. The stem file is already the
+    project-rate float WAV, so no decoded copy is made; `media.path` is the stored file."""
+    metrics = Metrics()
+    stored = layout.resolve_inside(project, stored_path)
+    if not stored.is_file():
+        raise AudioError("The stem file is missing; run the separation again")
+    size = stored.stat().st_size
+    sha = sha256_file(
+        stored, cancelled, lambda n: progress(0.02 + 0.4 * n / max(1, size), "Checking stem")
+    )
+    if sha not in stored.name:
+        raise AudioError("The stem file no longer matches its checksum; run the separation again")
+    try:
+        handle = sf.SoundFile(stored)
+    except (RuntimeError, OSError) as exc:
+        raise AudioError(f"The stem file is unreadable: {exc}") from exc
+    with handle:
+        if handle.samplerate != sample_rate or handle.channels > 2:
+            raise AudioError("The stem does not match the project's sample rate")
+        channels = int(handle.channels)
+        builder = PeakBuilder(sample_rate, channels)
+        pcm, peak, sumsq, frames = hashlib.sha256(), 0.0, 0.0, 0
+        for block in handle.blocks(blocksize=CHUNK_FRAMES, dtype="float32", always_2d=True):
+            if cancelled():
+                raise Cancelled()
+            pcm.update(block.tobytes())
+            builder.add(block)
+            peak = max(peak, float(np.max(np.abs(block))))
+            sumsq += float(np.sum(block.astype(np.float64) ** 2))
+            frames += len(block)
+            progress(0.45 + 0.5 * min(1.0, frames / max(1, handle.frames)), "Building waveform")
+    if frames == 0:
+        raise AudioError("The stem is empty")
+    peaks_path = project / layout.PEAKS / f"{sha[:16]}.npz"
+    builder.finalize().save(peaks_path)
+    progress(1.0, "Done")
+    return {
+        "source": {},
+        "media": {
+            "path": stored_path,
+            "peaks_path": f"{layout.PEAKS}/{peaks_path.name}",
+            "sample_rate": sample_rate,
+            "channels": channels,
+            "frames": frames,
+            "pcm_sha256": pcm.hexdigest(),
+            "peak": peak,
+            "rms": float(np.sqrt(sumsq / (frames * channels))),
+            "processing": [
+                processing_record(
+                    "separation.rebuild_peaks", {}, [sha], {"frames": frames, "peak": peak}
+                )
+            ],
+        },
+        "reused_media": False,
+        "metrics": metrics.snapshot(),
+    }
+
+
 def import_audio(
     project_dir: str,
     incoming_path: str,
@@ -142,6 +207,10 @@ def import_audio(
     rebuild_stored_path: str | None = None,
 ) -> dict[str, Any]:
     """Import `incoming_path`, or (rebuild) regenerate media for an original already in sources/."""
+    if rebuild_stored_path is not None and origin == "separation":
+        return _rebuild_stem_in_place(
+            Path(project_dir), rebuild_stored_path, sample_rate, progress, cancelled
+        )
     metrics = Metrics()
     project = Path(project_dir)
     rebuilding = rebuild_stored_path is not None

@@ -434,7 +434,10 @@ def test_memory_does_not_grow_with_duration(tmp_path: Path) -> None:
         run_inline(params(path, f"{layout.MEDIA}/m.wav", frames))
         peaks.append(tracemalloc.get_traced_memory()[1])
         tracemalloc.stop()
-    assert peaks[1] < peaks[0] * 1.5, peaks
+    # Waveform peaks grow with duration (about 0.25 B per frame for two stems); nothing else may.
+    extra_frames = (120 - 10) * RATE
+    assert peaks[1] - peaks[0] < 0.5 * extra_frames, peaks
+    assert peaks[1] < 8 * 1024**2, peaks
 
 
 def test_ram_estimate_depends_on_the_model_not_the_duration() -> None:

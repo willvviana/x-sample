@@ -22,8 +22,10 @@ import numpy as np
 import soundfile as sf
 
 from xsample.audio.errors import AudioError
+from xsample.audio.peaks import PeakBuilder
 from xsample.project import layout
 from xsample.separation.builtin import TEST_DOUBLE_NOTE, default_registry
+from xsample.separation.disk import require_free
 from xsample.separation.engine import Audio, Cancelled, SeparatorInfo, plan, separate_stream
 from xsample.separation.provenance import make_provenance
 from xsample.separation.registry import (
@@ -34,6 +36,7 @@ from xsample.separation.registry import (
 )
 from xsample.separation.rights import Purpose
 from xsample.separation.stems import validate_stem_name
+from xsample.separation.wavio import FloatWavWriter
 
 STAGING = f"{layout.TMP}/separation"
 RUN_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -139,30 +142,47 @@ class SoundFileSource:
 
 
 class WavStemSink:
-    """Writes each stem as a float32 WAV, appending the spans the engine hands over."""
+    """Writes each stem as a deterministic float32 WAV plus its waveform peaks.
+
+    Peaks and level statistics are built while the samples stream past, so promotion into a
+    project needs no further audio pass in the API process.
+    """
 
     def __init__(self, directory: Path, stems: tuple[str, ...], rate: int, channels: int) -> None:
         self.paths = {s: directory / f"{validate_stem_name(s)}.wav" for s in stems}
+        self.peak_paths = {s: directory / f"{s}.npz" for s in stems}
         self.frames = dict.fromkeys(stems, 0)
-        # libsndfile stamps float WAV headers with the write time, so the file hash differs
-        # between identical runs; this hash covers the samples only and is reproducible.
-        self.pcm = {s: hashlib.sha256() for s in stems}
-        self._files = {
-            s: sf.SoundFile(
-                p, mode="w", samplerate=rate, channels=channels, format="WAV", subtype="FLOAT"
-            )
-            for s, p in self.paths.items()
-        }
+        self.pcm = {s: hashlib.sha256() for s in stems}  # covers the samples only
+        self.peak = dict.fromkeys(stems, 0.0)
+        self._sumsq = dict.fromkeys(stems, 0.0)
+        self._channels = channels
+        self._builders = {s: PeakBuilder(rate, channels) for s in stems}
+        self._writers: dict[str, FloatWavWriter] = {}
+        for s, path in self.paths.items():
+            self._writers[s] = FloatWavWriter(path, rate, channels)
 
     def write(self, stem: str, samples: Audio) -> None:
         block = np.ascontiguousarray(samples.T, dtype="<f4")
         self.pcm[stem].update(block.tobytes())
-        self._files[stem].write(block)
+        self._writers[stem].write(block)
+        self._builders[stem].add(block)
+        self.peak[stem] = max(self.peak[stem], float(np.max(np.abs(block))) if block.size else 0.0)
+        self._sumsq[stem] += float(np.sum(block.astype(np.float64) ** 2))
         self.frames[stem] += int(samples.shape[1])
 
+    def rms(self, stem: str) -> float:
+        n = max(1, self.frames[stem] * self._channels)
+        return float(np.sqrt(self._sumsq[stem] / n))
+
+    def finish(self) -> None:
+        """Close the files and write the peak pyramids."""
+        self.close()
+        for stem, builder in self._builders.items():
+            builder.finalize().save(self.peak_paths[stem])
+
     def close(self) -> None:
-        for f in self._files.values():
-            f.close()
+        for w in self._writers.values():
+            w.close()
 
 
 def _sha256(path: Path, cancelled: Callable[[], bool]) -> str:
@@ -181,6 +201,11 @@ def estimate_ram_bytes(info: SeparatorInfo) -> int:
     # float64 accumulators per stem, the float32 stem/segment arrays and the overlap-add temps
     buffers = seg * (len(info.stems) * 8 * 2 + 8 * 4 + 4 * 4 * len(info.stems))
     return 256 * 1024**2 + info.ram_bytes + buffers
+
+
+def estimate_stem_bytes(info: SeparatorInfo, frames: int) -> int:
+    """Disk the staged stems need: float32 samples for every stem, plus peaks and headers."""
+    return int(frames * info.channels * 4 * len(info.stems) * 1.08) + 1024 * len(info.stems)
 
 
 def run_separation(
@@ -239,6 +264,7 @@ def run_separation(
         if source.length == 0:
             raise AudioError("The audio is empty")
 
+        require_free(project, estimate_stem_bytes(info, source.length), "the separated stems")
         sweep_stale(project, keep={run_id})
         out_dir = staging_dir(project, run_id)
         if out_dir.exists():
@@ -268,7 +294,7 @@ def run_separation(
             report = separate_stream(
                 separator, source, sink, overlap=overlap, progress=on_progress, cancelled=cancelled
             )
-            sink.close()
+            sink.finish()
             if cancelled():
                 raise Cancelled
 
@@ -297,6 +323,10 @@ def run_separation(
                         "bytes": path.stat().st_size,
                         "sha256": _sha256(path, cancelled),
                         "pcm_sha256": sink.pcm[stem].hexdigest(),
+                        "peak": sink.peak[stem],
+                        "rms": sink.rms(stem),
+                        "peaks_path": f"{STAGING}/{run_id}/{sink.peak_paths[stem].name}",
+                        "peaks_sha256": _sha256(sink.peak_paths[stem], cancelled),
                         "provenance": prov.to_json(),
                         "provenance_key": prov.cache_key(),
                     }

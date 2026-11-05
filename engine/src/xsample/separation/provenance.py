@@ -103,3 +103,26 @@ def publishing_blockers(chain: Iterable[StemProvenance]) -> list[str]:
         for reason in prov.evidence().blockers("publishing"):
             reasons.append(f"{prov.stem} (model {prov.model_id}): {reason}")
     return reasons
+
+
+def blockers_for_derived(derived: Any) -> list[str]:
+    """Why audio derived from this stored derivation must not be published; empty means it may.
+
+    Works from the license snapshot saved with the stem, so it needs no model installed.
+    """
+    prov = StemProvenance(
+        schema=PROVENANCE_SCHEMA,
+        stem=derived.stem,
+        parent_source_id=derived.parent_source_id,
+        parent_pcm_sha256=derived.parent_pcm_sha256,
+        model_id=derived.model_id,
+        model_version=derived.model_version,
+        model_identity=derived.model_identity,
+        backend=derived.backend,
+        segment_samples=derived.segment_samples,
+        overlap=derived.overlap,
+        resum_error_db=derived.resum_error_db,
+        test_double=derived.test_double,
+        license=derived.license,
+    )
+    return publishing_blockers([prov])

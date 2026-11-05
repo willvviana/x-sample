@@ -170,6 +170,10 @@ def clean_stale_temp_files(root: Path) -> None:
         folder = root / sub
         if folder.is_dir():
             for item in folder.iterdir():
+                # Staged stems of a finished separation may be mid-promotion (ADR-0020): the
+                # service recovers or sweeps them, because their files may already be placed.
+                if sub == layout.TMP and item.name == "separation":
+                    continue
                 with contextlib.suppress(OSError):
                     item.unlink() if item.is_file() else shutil.rmtree(item)
     for leftover in (layout.MANIFEST + ".tmp", layout.BACKUP + ".tmp"):

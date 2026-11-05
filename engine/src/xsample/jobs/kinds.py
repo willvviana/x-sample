@@ -57,7 +57,7 @@ class ImportParams(_Params):
     original_name: str = Field(max_length=255)
     sample_rate: int = Field(ge=8000, le=192000)
     channels: Literal["keep", "mono", "stereo"] = "keep"
-    origin: Literal["import", "recording"] = "import"
+    origin: Literal["import", "recording", "separation"] = "import"
     device: str | None = None
     rebuild_source_id: str | None = None
     rebuild_stored_path: str | None = None

@@ -8,11 +8,20 @@ from typing import Literal
 from pydantic import BaseModel
 
 from xsample.project import layout
-from xsample.project.model import Clip, ExportRecord, Project, Sample, Source, Track
+from xsample.project.integrity import stem_problem
+from xsample.project.model import (
+    Clip,
+    Derivation,  # noqa: F401  (pydantic resolves SourceView.derived in this namespace)
+    ExportRecord,
+    Project,
+    Sample,
+    Source,
+    Track,
+)
 
 
 class SourceView(Source):
-    status: Literal["ok", "needs_rebuild", "missing_original"]
+    status: Literal["ok", "needs_rebuild", "missing_original", "damaged"]
 
 
 class ProjectView(BaseModel):
@@ -34,9 +43,15 @@ class ProjectView(BaseModel):
     issues: list[str]
 
 
-def source_status(root: Path, source: Source) -> Literal["ok", "needs_rebuild", "missing_original"]:
+def source_status(
+    root: Path, source: Source
+) -> Literal["ok", "needs_rebuild", "missing_original", "damaged"]:
     if not (root / source.stored_path).is_file():
         return "missing_original"
+    # Opening a project only checks existence and size; the full hash is `verify_project`
+    # and the check made whenever a stem is played or exported.
+    if stem_problem(root, source, full=False) is not None:
+        return "damaged"
     media = source.media
     if (
         media is None
@@ -54,7 +69,12 @@ def build_view(root: Path, project: Project, recovered: bool) -> ProjectView:
         issues.append("project.json was damaged; the last backup was loaded")
     for s in sources:
         if s.status == "missing_original":
-            issues.append(f"The original file for '{s.original_name}' is missing")
+            what = "separated stem" if s.derived is not None else "original file"
+            issues.append(f"The {what} '{s.original_name}' is missing")
+        elif s.status == "damaged":
+            issues.append(
+                f"The separated stem '{s.original_name}' is damaged; run the separation again"
+            )
         elif s.status == "needs_rebuild":
             issues.append(f"Waveform data for '{s.original_name}' must be rebuilt")
     return ProjectView(

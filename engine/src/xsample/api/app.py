@@ -22,6 +22,7 @@ from xsample.api import schemas
 from xsample.api.routes_analysis import build_analysis_router
 from xsample.api.routes_project import build_router
 from xsample.api.security import make_guard, make_token_dependency
+from xsample.audio.errors import AudioError
 from xsample.config import EngineSettings
 from xsample.jobs.manager import Job, JobManager, JobNotFoundError, JobRejectedError, JobState
 from xsample.project.service import ProjectService
@@ -127,7 +128,10 @@ class EngineState:
                     "error": None if ok else (job.error or str(job.state)),
                 }
         elif job.kind == "separate_audio":
-            self._clean_failed_separation(job)
+            if job.state is JobState.SUCCEEDED and job.result:
+                self._promote_separation(job)
+            else:
+                self._clean_failed_separation(job)
         elif job.kind in {"import_audio", "export_audio", "record_audio"}:
             self._apply_project_job(job)
         elif (
@@ -137,6 +141,14 @@ class EngineState:
             and not job.result.get("cached")
         ):
             self.probe_cache.put(job.result["record"])
+
+    def _promote_separation(self, job: Job) -> None:
+        """Make a finished separation durable, or discard it if the project is gone."""
+        assert job.result is not None
+        try:
+            self.project.apply_separation(job.result, job.params)
+        except (ProjectError, AudioError, OSError):
+            log.exception("could not add separated stems to the project")
 
     @staticmethod
     def _clean_failed_separation(job: Job) -> None:

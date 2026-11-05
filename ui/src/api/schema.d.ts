@@ -1032,6 +1032,64 @@ export interface components {
       /** Threads */
       threads: number | null;
     };
+    /**
+     * Derivation
+     * @description Where a derived source (a separated stem) came from, and under which rights.
+     *
+     *     The license evidence is a snapshot taken when the stem was made: it travels with the audio
+     *     so a later publishing check does not depend on the model still being installed.
+     */
+    Derivation: {
+      /**
+       * Kind
+       * @default separation
+       * @constant
+       */
+      kind: "separation";
+      /**
+       * Schema Version
+       * @default 1
+       */
+      schema_version: number;
+      /** Parent Source Id */
+      parent_source_id: string;
+      /** Parent Pcm Sha256 */
+      parent_pcm_sha256: string;
+      /** Stem */
+      stem: string;
+      /** Provenance Key */
+      provenance_key: string;
+      /**
+       * Pcm Sha256
+       * @description samples of this stem only
+       */
+      pcm_sha256: string;
+      /** Model Id */
+      model_id: string;
+      /** Model Version */
+      model_version: string;
+      /** Model Identity */
+      model_identity: string;
+      /** Backend */
+      backend: string;
+      /** Segment Samples */
+      segment_samples: number;
+      /** Overlap */
+      overlap: number;
+      /** Resum Error Db */
+      resum_error_db?: number | null;
+      /**
+       * Test Double
+       * @default false
+       */
+      test_double: boolean;
+      /** License */
+      license?: {
+        [key: string]: unknown;
+      };
+      /** Created At */
+      created_at: string;
+    };
     /** DetectionInfo */
     DetectionInfo: {
       /**
@@ -1702,17 +1760,18 @@ export interface components {
        * @default import
        * @enum {string}
        */
-      origin: "import" | "recording";
+      origin: "import" | "recording" | "separation";
       /** Device */
       device?: string | null;
       /** Imported At */
       imported_at: string;
       media?: components["schemas"]["Media"] | null;
+      derived?: components["schemas"]["Derivation"] | null;
       /**
        * Status
        * @enum {string}
        */
-      status: "ok" | "needs_rebuild" | "missing_original";
+      status: "ok" | "needs_rebuild" | "missing_original" | "damaged";
     };
     /** StructureOut */
     StructureOut: {
