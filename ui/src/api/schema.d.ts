@@ -624,6 +624,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/separation/models": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Models */
+    get: operations["models_api_separation_models_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/sources/{source_id}/separate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Start */
+    post: operations["start_api_project_sources__source_id__separate_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/separation/jobs/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Job Status */
+    get: operations["job_status_api_separation_jobs__job_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/stems": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Stems */
+    get: operations["stems_api_project_stems_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/stems/{stem_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Remove Stem */
+    delete: operations["remove_stem_api_project_stems__stem_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -768,6 +853,20 @@ export interface components {
       microphones: components["schemas"]["AudioDevice"][];
       /** Loopbacks */
       loopbacks: components["schemas"]["AudioDevice"][];
+    };
+    /** BackendOut */
+    BackendOut: {
+      /**
+       * Id
+       * @enum {string}
+       */
+      id: "cpu" | "directml";
+      /** Supported By Model */
+      supported_by_model: boolean;
+      /** Verified For Model */
+      verified_for_model: boolean;
+      /** Detail */
+      detail: string;
     };
     /** BackendStatus */
     BackendStatus: {
@@ -1352,6 +1451,54 @@ export interface components {
       db: number;
     };
     /**
+     * LicenseOut
+     * @description What is known about the rights. Not legal advice; `reasons` say what is missing.
+     */
+    LicenseOut: {
+      /**
+       * Clearance
+       * @enum {string}
+       */
+      clearance: "cleared" | "unresolved" | "restricted";
+      /** Code License */
+      code_license: string;
+      /**
+       * Weights License
+       * @enum {string}
+       */
+      weights_license: "confirmed" | "unresolved" | "restricted";
+      /**
+       * Commercial Use
+       * @enum {string}
+       */
+      commercial_use: "confirmed" | "unresolved" | "restricted";
+      /**
+       * Redistribution
+       * @enum {string}
+       */
+      redistribution: "confirmed" | "unresolved" | "restricted";
+      /**
+       * Training Data
+       * @enum {string}
+       */
+      training_data: "confirmed" | "unresolved" | "restricted";
+      /**
+       * Outputs
+       * @enum {string}
+       */
+      outputs: "confirmed" | "unresolved" | "restricted";
+      /** Checked On */
+      checked_on: string;
+      /** Sources */
+      sources: string[];
+      /** Notes */
+      notes: string;
+      /** Purposes */
+      purposes: {
+        [key: string]: components["schemas"]["PurposeVerdict"];
+      };
+    };
+    /**
      * Media
      * @description Re-creatable decoded working copy of a source at the project rate.
      */
@@ -1621,6 +1768,43 @@ export interface components {
       /** Issues */
       issues: string[];
     };
+    /** PromotionOut */
+    PromotionOut: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "not_applicable" | "pending" | "done" | "discarded" | "failed";
+      /**
+       * Added
+       * @default []
+       */
+      added: string[];
+      /**
+       * Existing
+       * @default []
+       */
+      existing: string[];
+      /**
+       * Repaired
+       * @default []
+       */
+      repaired: string[];
+      /**
+       * Adopted
+       * @default []
+       */
+      adopted: string[];
+      /** Error */
+      error?: string | null;
+    };
+    /** PurposeVerdict */
+    PurposeVerdict: {
+      /** Allowed */
+      allowed: boolean;
+      /** Reasons */
+      reasons: string[];
+    };
     /** RecordRequest */
     RecordRequest: {
       /** Device Index */
@@ -1720,6 +1904,106 @@ export interface components {
       /** Loudness Db */
       loudness_db: number;
     };
+    /** SeparateRequest */
+    SeparateRequest: {
+      /** Model Id */
+      model_id: string;
+      /**
+       * Purpose
+       * @enum {string}
+       */
+      purpose: "local_edit" | "publishing";
+      /**
+       * Backend
+       * @default cpu
+       * @enum {string}
+       */
+      backend: "cpu" | "directml";
+      /** Overlap */
+      overlap?: number | null;
+    };
+    /** SeparationJobOut */
+    SeparationJobOut: {
+      /** Id */
+      id: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "queued" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
+      /** Progress */
+      progress: number;
+      /** Message */
+      message: string | null;
+      /** Error */
+      error: string | null;
+      /** Source Id */
+      source_id: string;
+      /** Model Id */
+      model_id: string;
+      /**
+       * Purpose
+       * @enum {string}
+       */
+      purpose: "local_edit" | "publishing";
+      /**
+       * Backend
+       * @enum {string}
+       */
+      backend: "cpu" | "directml";
+      /** Stems */
+      stems: string[];
+      /**
+       * Phase
+       * @enum {string}
+       */
+      phase:
+        | "processing"
+        | "failed"
+        | "cancelled"
+        | "promotion_pending"
+        | "promoted"
+        | "discarded"
+        | "promotion_failed";
+      promotion: components["schemas"]["PromotionOut"];
+      /** Complete */
+      complete: boolean;
+      /** Created At */
+      created_at: number;
+      /** Started At */
+      started_at: number | null;
+      /** Finished At */
+      finished_at: number | null;
+    };
+    /** SeparationModelList */
+    SeparationModelList: {
+      /** Test Models Enabled */
+      test_models_enabled: boolean;
+      /** Models */
+      models: components["schemas"]["SeparationModelOut"][];
+    };
+    /** SeparationModelOut */
+    SeparationModelOut: {
+      /** Id */
+      id: string;
+      /** Version */
+      version: string;
+      /** Stems */
+      stems: string[];
+      /** Sample Rate */
+      sample_rate: number;
+      /** Channels */
+      channels: number;
+      /** Backends */
+      backends: components["schemas"]["BackendOut"][];
+      /** Test Double */
+      test_double: boolean;
+      /** Genuine Separation */
+      genuine_separation: boolean;
+      /** Note */
+      note: string | null;
+      license: components["schemas"]["LicenseOut"];
+    };
     /** SliceRequest */
     SliceRequest: {
       /** Start */
@@ -1772,6 +2056,96 @@ export interface components {
        * @enum {string}
        */
       status: "ok" | "needs_rebuild" | "missing_original" | "damaged";
+    };
+    /** StemIntegrityOut */
+    StemIntegrityOut: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "ok" | "needs_rebuild" | "missing" | "damaged";
+      /** Detail */
+      detail: string | null;
+      /** Content Verified */
+      content_verified: boolean;
+    };
+    /** StemList */
+    StemList: {
+      /** Stems */
+      stems: components["schemas"]["StemOut"][];
+    };
+    /** StemOut */
+    StemOut: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Stem */
+      stem: string;
+      /** Parent Source Id */
+      parent_source_id: string;
+      /** Parent Name */
+      parent_name: string | null;
+      /** Sha256 */
+      sha256: string;
+      /** Pcm Sha256 */
+      pcm_sha256: string;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Frames */
+      frames: number | null;
+      /** Sample Rate */
+      sample_rate: number;
+      /** Channels */
+      channels: number;
+      provenance: components["schemas"]["StemProvenanceOut"];
+      /** Test Double */
+      test_double: boolean;
+      /** Genuine Separation */
+      genuine_separation: boolean;
+      /** Note */
+      note: string | null;
+      license: components["schemas"]["LicenseOut"];
+      /** Publishable */
+      publishable: boolean;
+      /** Publishing Blockers */
+      publishing_blockers: string[];
+      integrity: components["schemas"]["StemIntegrityOut"];
+      usage: components["schemas"]["StemUsageOut"];
+      /** Removable */
+      removable: boolean;
+    };
+    /** StemProvenanceOut */
+    StemProvenanceOut: {
+      /** Model Id */
+      model_id: string;
+      /** Model Version */
+      model_version: string;
+      /** Model Identity */
+      model_identity: string;
+      /** Backend */
+      backend: string;
+      /** Segment Samples */
+      segment_samples: number;
+      /** Overlap */
+      overlap: number;
+      /** Resum Error Db */
+      resum_error_db: number | null;
+      /** Parent Pcm Sha256 */
+      parent_pcm_sha256: string;
+      /** Created At */
+      created_at: string;
+    };
+    /** StemUsageOut */
+    StemUsageOut: {
+      /** Clips */
+      clips: string[];
+      /** Samples */
+      samples: string[];
+      /** Derived */
+      derived: string[];
+      /** Corrections */
+      corrections: boolean;
     };
     /** StructureOut */
     StructureOut: {
@@ -3283,6 +3657,155 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["AnalysisView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  models_api_separation_models_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SeparationModelList"];
+        };
+      };
+    };
+  };
+  start_api_project_sources__source_id__separate_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SeparateRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SeparationJobOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_status_api_separation_jobs__job_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SeparationJobOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  stems_api_project_stems_get: {
+    parameters: {
+      query?: {
+        source_id?: string | null;
+        verify?: boolean;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["StemList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  remove_stem_api_project_stems__stem_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        stem_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
         };
       };
       /** @description Validation Error */

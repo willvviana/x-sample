@@ -29,6 +29,18 @@ class BackendUnsupported(Exception):
     pass
 
 
+def purpose_blockers(info: SeparatorInfo, purpose: Purpose) -> list[str]:
+    """Why `info` may not be used for `purpose`; empty means allowed.
+
+    The license evidence decides, with one extra rule: a test double is not separation and
+    is never publishable, even though it ships no weights that could carry a restriction.
+    """
+    reasons = list(info.license.blockers(purpose))
+    if info.test_double and purpose == "publishing":
+        reasons.insert(0, "this is a test double, not a separation model")
+    return reasons
+
+
 # A factory builds the model for one backend ("cpu" or "directml"); the registry has already
 # checked that the model declares that backend.
 Factory = Callable[[str], Separator]
@@ -65,7 +77,7 @@ class SeparatorRegistry:
         if entry is None:
             raise UnknownModel(model_id)
         info, factory = entry
-        reasons = info.license.blockers(purpose)
+        reasons = purpose_blockers(info, purpose)
         if reasons:
             raise LicenseBlocked(model_id, purpose, reasons)
         if backend not in info.backends:

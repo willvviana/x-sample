@@ -42,6 +42,9 @@ class EngineSettings:
     ui_dist: Path | None = None
     extra_origins: tuple[str, ...] = DEV_UI_ORIGINS
     enable_test_tasks: bool = False
+    # Test separators (mid/side split, fault models) are not separation. They stay out of
+    # model listings and are refused by the API unless this development/test switch is on.
+    enable_test_separators: bool = False
     vram_budget_bytes: int = int(6.5 * GiB)
     worker_memory_limit_bytes: int = 4 * GiB
     max_concurrent_jobs: int = 2

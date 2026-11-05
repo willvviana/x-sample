@@ -56,6 +56,22 @@ class InvalidProjectError(ProjectError):
     status = 422
 
 
+class LicenseRefusedError(ProjectError):
+    """The model's license evidence does not allow the requested purpose."""
+
+    status = 403
+
+
+class ConflictError(ProjectError):
+    """The request is valid but clashes with current state (busy, still referenced)."""
+
+    status = 409
+
+
+class InsufficientStorageError(ProjectError):
+    status = 507
+
+
 def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 

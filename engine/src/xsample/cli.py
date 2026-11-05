@@ -40,6 +40,7 @@ def _serve(args: argparse.Namespace) -> int:
         ui_dist=ui_dist,
         extra_origins=tuple(args.dev_origin) if args.dev_origin else DEV_UI_ORIGINS,
         enable_test_tasks=args.enable_test_tasks,
+        enable_test_separators=args.enable_test_separators,
         block_network_in_workers=not args.allow_worker_network,
         chord_engine=args.chord_engine,
     )
@@ -103,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         "CREMA export, docs/MODELS.md)",
     )
     serve.add_argument("--enable-test-tasks", action="store_true", help=argparse.SUPPRESS)
+    serve.add_argument("--enable-test-separators", action="store_true", help=argparse.SUPPRESS)
     serve.add_argument("--allow-worker-network", action="store_true", help=argparse.SUPPRESS)
     serve.add_argument("--log-level", default="info", choices=["debug", "info", "warning"])
     serve.set_defaults(func=_serve)

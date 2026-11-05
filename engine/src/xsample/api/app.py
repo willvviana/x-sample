@@ -21,6 +21,7 @@ from xsample import __version__
 from xsample.api import schemas
 from xsample.api.routes_analysis import build_analysis_router
 from xsample.api.routes_project import build_router
+from xsample.api.routes_separation import build_separation_router
 from xsample.api.security import make_guard, make_token_dependency
 from xsample.audio.errors import AudioError
 from xsample.config import EngineSettings
@@ -44,6 +45,9 @@ class EngineState:
         self.detection: dict[str, Any] = {"state": "pending"}
         self.devices: dict[str, Any] = {"state": "pending"}
         self.project = ProjectService(settings)
+        # What happened to each finished separation's stems (job id -> outcome). In memory:
+        # the project itself is the durable record.
+        self._promotions: dict[str, dict[str, Any]] = {}
         self.jobs = JobManager(settings, on_finished=self._on_job_finished)
 
     def start_device_listing(self) -> Job:
@@ -145,10 +149,100 @@ class EngineState:
     def _promote_separation(self, job: Job) -> None:
         """Make a finished separation durable, or discard it if the project is gone."""
         assert job.result is not None
+        outcome: dict[str, Any] = {
+            "status": "failed",
+            "error": "The stems could not be added to the project; see the engine log",
+        }
         try:
-            self.project.apply_separation(job.result, job.params)
-        except (ProjectError, AudioError, OSError):
+            report = self.project.apply_separation(job.result, job.params)
+            outcome = {
+                "status": "discarded" if report.discarded else "done",
+                "added": list(report.added),
+                "existing": list(report.existing),
+                "repaired": list(report.repaired),
+                "adopted": list(report.adopted),
+                "error": (
+                    "The project was closed or changed before the stems were added; "
+                    "they were discarded"
+                    if report.discarded
+                    else None
+                ),
+            }
+        except ProjectError as exc:
             log.exception("could not add separated stems to the project")
+            outcome["error"] = str(exc)  # user-facing text, no paths
+        except (AudioError, OSError):
+            log.exception("could not add separated stems to the project")
+        finally:
+            with self._lock:
+                self._promotions[job.id] = outcome
+
+    def separation_status(self, snap: dict[str, Any]) -> dict[str, Any]:
+        """The public view of a `separate_audio` job: no paths, with the promotion outcome."""
+        params = snap["params"]
+        succeeded = snap["state"] == "succeeded"
+        with self._lock:
+            outcome = self._promotions.get(snap["id"])
+        if not succeeded:
+            promotion: dict[str, Any] = {"status": "not_applicable"}
+        elif outcome is None:
+            promotion = {"status": "pending"}  # job over, stems not yet in the project
+        else:
+            promotion = outcome
+        terminal = snap["state"] in {"succeeded", "failed", "cancelled"}
+        phase = {
+            "queued": "processing",
+            "running": "processing",
+            "cancelling": "processing",
+            "failed": "failed",
+            "cancelled": "cancelled",
+        }.get(snap["state"])
+        if phase is None:  # the job succeeded: what became of its stems?
+            phase = {
+                "pending": "promotion_pending",
+                "done": "promoted",
+                "discarded": "discarded",
+                "failed": "promotion_failed",
+            }[promotion["status"]]
+        result = snap.get("result") or {}
+        return {
+            "id": snap["id"],
+            "state": snap["state"],
+            "progress": snap["progress"],
+            "message": snap["message"],
+            "error": snap["error"],
+            "source_id": params["source_id"],
+            "model_id": params["model_id"],
+            "purpose": params["purpose"],
+            "backend": params["backend"],
+            "stems": [str(e["stem"]) for e in result.get("stems", [])] if succeeded else [],
+            "phase": phase,
+            "promotion": promotion,
+            "complete": terminal and promotion["status"] != "pending",
+            "created_at": snap["created_at"],
+            "started_at": snap["started_at"],
+            "finished_at": snap["finished_at"],
+        }
+
+    def public_job(self, snap: dict[str, Any]) -> dict[str, Any]:
+        """Generic job routes must not leak a separation's project or staging paths."""
+        if snap["kind"] != "separate_audio":
+            return snap
+        view = self.separation_status(snap)
+        return {
+            **snap,
+            "params": {
+                k: snap["params"][k]
+                for k in ("source_id", "model_id", "purpose", "backend", "overlap")
+            },
+            "result": {
+                "stems": view["stems"],
+                "phase": view["phase"],
+                "promotion": view["promotion"],
+            }
+            if snap["state"] == "succeeded"
+            else None,
+        }
 
     @staticmethod
     def _clean_failed_separation(job: Job) -> None:
@@ -290,38 +384,41 @@ def create_app(settings: EngineSettings) -> FastAPI:
 
     @api.get("/jobs", response_model=list[schemas.JobOut], tags=["jobs"])
     def list_jobs() -> list[dict[str, Any]]:
-        return state.jobs.list()
+        return [state.public_job(j) for j in state.jobs.list()]
 
     @api.post("/jobs", response_model=schemas.JobOut, status_code=202, tags=["jobs"])
     def submit_job(request: schemas.JobRequest) -> dict[str, Any]:
         try:
-            return state.jobs.submit(request.kind, request.params, public=True).snapshot()
+            return state.public_job(
+                state.jobs.submit(request.kind, request.params, public=True).snapshot()
+            )
         except JobRejectedError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @api.get("/jobs/{job_id}", response_model=schemas.JobOut, tags=["jobs"])
     def get_job(job_id: str) -> dict[str, Any]:
         try:
-            return state.jobs.get(job_id)
+            return state.public_job(state.jobs.get(job_id))
         except JobNotFoundError as exc:
             raise HTTPException(status_code=404, detail="job not found") from exc
 
     @api.post("/jobs/{job_id}/cancel", response_model=schemas.JobOut, tags=["jobs"])
     def cancel_job(job_id: str) -> dict[str, Any]:
         try:
-            return state.jobs.cancel(job_id)
+            return state.public_job(state.jobs.cancel(job_id))
         except JobNotFoundError as exc:
             raise HTTPException(status_code=404, detail="job not found") from exc
 
     @api.post("/jobs/{job_id}/stop", response_model=schemas.JobOut, tags=["jobs"])
     def stop_job(job_id: str) -> dict[str, Any]:
         try:
-            return state.jobs.stop(job_id)
+            return state.public_job(state.jobs.stop(job_id))
         except JobNotFoundError as exc:
             raise HTTPException(status_code=404, detail="job not found") from exc
 
     api.include_router(build_router(state))
     api.include_router(build_analysis_router(state))
+    api.include_router(build_separation_router(state))
     app.include_router(api)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST"], include_in_schema=False)

@@ -22,7 +22,13 @@ from xsample.project.model import (
     timeline_to_source,
     unity_time_map,
 )
-from xsample.project.store import ProjectError, new_id, now_iso
+from xsample.project.store import (
+    ConflictError,
+    ProjectError,
+    ProjectNotFoundError,
+    new_id,
+    now_iso,
+)
 
 MAX_HISTORY = 5000
 
@@ -227,26 +233,39 @@ def add_separated_sources(p: Project, sources: list[Source], run: dict[str, Any]
     return added
 
 
+def stem_usage(p: Project, source_id: str) -> dict[str, list[str]]:
+    """What still refers to a source: clip ids, sample ids, stems made from it, corrections."""
+    return {
+        "clips": [c.id for c in p.clips if c.source_id == source_id],
+        "samples": [s.id for s in p.samples if s.source_id == source_id],
+        "derived": [
+            o.id
+            for o in p.sources
+            if o.derived is not None and o.derived.parent_source_id == source_id
+        ],
+        "corrections": [source_id] if source_id in p.analysis else [],
+    }
+
+
 def remove_separated_source(p: Project, source_id: str) -> Source:
     """Remove a stem from the manifest. Its files stay on disk. Refused while anything uses it."""
     try:
         source = p.source(source_id)
     except KeyError as exc:
-        raise ProjectError("Source not found") from exc
+        raise ProjectNotFoundError("Source not found") from exc
     if source.derived is None:
         raise ProjectError("Only separated stems can be removed this way")
+    usage = stem_usage(p, source_id)
     users: list[str] = []
-    users += [f"clip {c.id}" for c in p.clips if c.source_id == source_id]
-    users += [f"sample '{s.name}'" for s in p.samples if s.source_id == source_id]
+    users += [f"clip {c}" for c in usage["clips"]]
+    users += [f"sample '{s.name}'" for s in p.samples if s.id in usage["samples"]]
     users += [
-        f"stem '{o.original_name}' made from it"
-        for o in p.sources
-        if o.derived is not None and o.derived.parent_source_id == source_id
+        f"stem '{o.original_name}' made from it" for o in p.sources if o.id in usage["derived"]
     ]
-    if source_id in p.analysis:
+    if usage["corrections"]:
         users.append("its analysis corrections")
     if users:
-        raise ProjectError(
+        raise ConflictError(
             f"The stem '{source.original_name}' is still used by "
             + ", ".join(users[:5])
             + (" and more" if len(users) > 5 else "")
