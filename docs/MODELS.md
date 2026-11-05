@@ -106,7 +106,7 @@ Context: `docs/V1_PLAN.md` §4. Licenses below come from memory of the projects'
 
 | Need | Candidate | License (to verify) | Size / runtime | Fit on the reference machine | Verdict |
 |---|---|---|---|---|---|
-| Separation | HTDemucs / htdemucs_ft (Meta, `demucs` repo) | MIT (code and weights) | ~80 MB (ft: 4 × ~80 MB); PyTorch → ONNX in an isolated venv, STFT/iSTFT in NumPy outside the graph | Transformer + conv; DirectML expected to work but unmeasured; CPU is the reference | **Recommended** (week-1 spike) |
+| Separation | HTDemucs / htdemucs_ft (Meta, `demucs` repo) | Code MIT. **Weights: license unclear** (maintainer, 2026-11: "The license of the weights is not clear: MusDB contains some data that were only usable for research purpose"; the 6-source variant "likely" CC-NC-BY). Spike: `docs/SEPARATION_SPIKE.md` §2 | ~80 MB (ft: 4 × ~80 MB); PyTorch → ONNX in an isolated venv, STFT/iSTFT in NumPy outside the graph | Transformer + conv; DirectML expected to work but unmeasured; CPU is the reference | **Technically recommended; the weights license is an open owner decision** (week-1 spike) |
 | Separation | BS-/Mel-Band RoFormer community checkpoints | code MIT; weights vary, often unstated | 100–600 MB | heavier attention | Blocked until weight licenses are clear |
 | Separation | UVR MDX-Net / "karaoke" (lead vs backing vocals) | varies per model | ~30–60 MB ONNX | ONNX available | Possible for vocal layers; per-model license check |
 | Stretch / pitch | Signalsmith Stretch (C++), Python binding | MIT (library); binding to verify | small native lib | CPU | **Recommended** |

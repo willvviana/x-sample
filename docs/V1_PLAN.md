@@ -172,7 +172,7 @@ Recommended picks, each subject to approval and a spike on the reference machine
 
 | Need | Recommended first choice | Fallback | Risk |
 |---|---|---|---|
-| Separation [S] | HTDemucs (Meta, MIT code + weights). Transformer core exported to ONNX; STFT/iSTFT in NumPy outside the graph; DirectML strict + CPU parity, as in ADR-0012. | htdemucs_ft, 4× compute | Medium: export work, VRAM and speed are unmeasured |
+| Separation [S] | HTDemucs (Meta; MIT code, **weights license unclear**, see `docs/SEPARATION_SPIKE.md` §2). Transformer core exported to ONNX; STFT/iSTFT in NumPy outside the graph; DirectML strict + CPU parity, as in ADR-0012. | htdemucs_ft, 4× compute | Medium: export work, VRAM and speed are unmeasured |
 | Stretch/pitch [D] | Signalsmith Stretch (MIT, C++) through a Python binding; license to verify | Own NumPy phase vocoder with phase locking (lower quality) | Low–medium |
 | Note transcription [T] | Basic Pitch (Spotify, Apache-2.0, ships ONNX) | DSP melody/bass (exists) | Low |
 | Instrument rendering [R] | FluidSynth (LGPL-2.1, dynamically linked) + a commercially usable SoundFont (e.g. GeneralUser GS, FluidR3_GM); licenses to verify | A NumPy SF2 sample player | Low; timbre realism is limited |
