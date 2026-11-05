@@ -101,6 +101,8 @@ class AnalyzeParams(_Params):
     # Set by the engine when the PANNs tagger export is installed and verified.
     tagger_dir: str | None = Field(None, min_length=1, max_length=400)
     tagger_backend: Literal["cpu", "directml"] = "cpu"
+    # Set by the engine when chord_engine is "crema" and the CREMA export is installed (CPU).
+    chord_model_dir: str | None = Field(None, min_length=1, max_length=400)
 
 
 # Tagger (PANNs MobileNetV1, 10 s windows), measured on the reference machine: ~48 MiB
@@ -108,6 +110,9 @@ class AnalyzeParams(_Params):
 # model the job peak did not rise (the models run in turn); the RAM margin is kept anyway.
 TAGGER_RAM = 300 * MiB
 TAGGER_VRAM = 128 * MiB
+# CREMA chord model (CPU only). Inference commits ~76 MiB per 10 min up to one 20480-frame
+# run (~215 MiB; chord_model.CHUNK_FRAMES); HCQT features add ~11 MiB per 10 min.
+CHORD_MODEL_RAM = 400 * MiB
 
 
 def _beat_gpu(p: AnalyzeParams) -> bool:
@@ -141,7 +146,11 @@ def _analyze_ram(p: BaseModel) -> int:
     # 1500-frame attention arena), + DirectML 1.64 GiB (CPU reference session for the
     # parity check alongside the DirectML session). Flat with duration.
     base = 600 * MiB if p.beat_model_dir is None else (1900 if _beat_gpu(p) else 1300) * MiB
-    return base + (TAGGER_RAM if p.tagger_dir is not None else 0)
+    return (
+        base
+        + (TAGGER_RAM if p.tagger_dir is not None else 0)
+        + (CHORD_MODEL_RAM if p.chord_model_dir is not None else 0)
+    )
 
 
 def _zero(_: BaseModel) -> int:

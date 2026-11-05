@@ -2,13 +2,18 @@
 (tests/analysis_fixtures.py). Results go to test-reports/synthetic_bench.json; they describe
 clean, generated material and are not a substitute for the real-audio evaluation.
 
-    uv run python tools/bench_synthetic.py [case names...]
+    uv run python tools/bench_synthetic.py [--chord-model] [case names...]
+
+With --chord-model, each fixture is also written to a temporary WAV, decoded at 44.1 kHz and run
+through the installed CREMA export; every variant of eval_real_audio.CHORD_VARIANTS is scored
+on the DSP beat grid (cm_* fields). The synthetic set is development data for those choices.
 """
 
 from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -18,6 +23,7 @@ import numpy as np
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE))
 
+import eval_real_audio as real  # noqa: E402
 from tests.analysis_fixtures import (  # noqa: E402
     Spec,
     chord_overlap,
@@ -26,6 +32,7 @@ from tests.analysis_fixtures import (  # noqa: E402
     mirex_key_score,
     render,
 )
+from tests.audio_fixtures import write_wav  # noqa: E402
 
 from xsample.analysis.dsp import FeatureExtractor  # noqa: E402
 from xsample.analysis.harmony import analyze_harmony  # noqa: E402
@@ -74,6 +81,14 @@ def run(name: str, spec: Spec) -> dict[str, Any]:
     )
     chords = [(c.start, c.end, c.root, c.quality) for c in h.chords]
     mel = [(n.start, n.end, n.midi) for n in h.melody_notes]
+    model_fields: dict[str, Any] = {}
+    if real.CHORD_MODEL is not None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "fixture.wav"
+            write_wav(wav, y if y.ndim == 1 else y.T, spec.rate)
+            real.model_output(wav)
+        real.CHORDS.update(features=feats, grid=(r.beats, r.downbeats))
+        model_fields = real.chord_model_fields(truth.key, truth.chords)
     return {
         "case": name,
         "bpm": f"{r.bpm:.1f}/{true_bpm:.0f}",
@@ -92,22 +107,34 @@ def run(name: str, spec: Spec) -> dict[str, Any]:
         else None,
         "analysis_s": round(elapsed, 2),
         "audio_s": round(len(y) / spec.rate, 1),
+        **model_fields,
     }
 
 
 if __name__ == "__main__":
-    names = sys.argv[1:] or list(CASES)
+    args = sys.argv[1:]
+    if "--chord-model" in args:
+        args.remove("--chord-model")
+        from xsample.analysis.chord_model import ChordRecognizer
+        from xsample.config import default_data_dir
+
+        real.CHORD_MODEL = ChordRecognizer(default_data_dir() / "models")
+    names = args or list(CASES)
     rows = [run(n, CASES[n]) for n in names]
     for row in rows:
         print(json.dumps(row))
 
     def mean(key: str) -> float:
-        vals = [float(r[key]) for r in rows if r[key] is not None]
+        vals = [float(r[key]) for r in rows if r.get(key) is not None]
         return round(float(np.mean(vals)), 3)
 
+    model_keys = sorted(
+        {k for r in rows for k, v in r.items() if k.startswith("cm_") and not isinstance(v, str)}
+    )
     summary = {
         k: mean(k)
         for k in (
+            *model_keys,
             "acc1",
             "acc2",
             "beat_f",

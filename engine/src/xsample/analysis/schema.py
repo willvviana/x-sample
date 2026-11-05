@@ -13,7 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # 2: beat_tracker, backend may be directml, timings.beat_model_s.
 # 3: tagger, genres/instruments/vocals may be TagsOut, timings.tagger_s.
-SCHEMA_VERSION = 3
+# 4: chord_recognizer (optional CREMA chord model) and timings.chord_model_s.
+SCHEMA_VERSION = 4
 # Bump whenever an analyzer change can alter results; it invalidates every cached sidecar.
 # dsp-0.2.1: chord HMM emission scale 12 -> 30 (harmony.CHORD_EMISSION_SCALE).
 ANALYZER_VERSION = "dsp-0.2.1"
@@ -179,6 +180,23 @@ class BeatTrackerOut(_M):
     notes: list[str] = Field(default_factory=list)
 
 
+class ChordRecognizerOut(_M):
+    """Which recognizer produced harmony.chords (and the chord evidence of the key)."""
+
+    method: Literal["dsp", "model"]
+    model_id: str | None = None
+    model_name: str | None = None
+    model_sha256: str | None = None
+    license: str | None = None
+    backend: Literal["cpu"] = "cpu"
+    decoding: str | None = Field(
+        default=None,
+        description="how frame probabilities became chord segments (model only)",
+    )
+    experimental: bool = False
+    notes: list[str] = Field(default_factory=list)
+
+
 class TagSegment(_M):
     """A stretch of windows where the label scored at or above the uncertain threshold."""
 
@@ -225,6 +243,7 @@ class Timings(_M):
     decode_features_s: float
     beat_model_s: float = 0.0
     tagger_s: float = 0.0
+    chord_model_s: float = 0.0
     rhythm_s: float
     harmony_s: float
     structure_s: float
@@ -250,6 +269,9 @@ class AnalysisResult(_M):
     created_at: str
     timings: Timings
     beat_tracker: BeatTrackerOut
+    chord_recognizer: ChordRecognizerOut = Field(
+        default_factory=lambda: ChordRecognizerOut(method="dsp")
+    )
     tagger: TaggerOut | None = None
     rhythm: RhythmOut
     harmony: HarmonyOut

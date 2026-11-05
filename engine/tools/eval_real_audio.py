@@ -10,6 +10,11 @@ With --beat-model, beats and downbeats from the installed Beat This! small expor
 SHA-256, run through the engine's BeatTracker) are scored next to the DSP tracker as nn_*
 fields. Beat This! was trained on GuitarSet, so its GuitarSet scores are not a held-out
 measurement; MusicNet and Slakh were not in its training data.
+
+With --chord-model, the installed CREMA export (chord_model.py, CPU) runs on the NumPy HCQT of
+a 44.1 kHz decode, and every decoding/key variant in CHORD_VARIANTS is scored on the same beat
+grid as the production harmony (cm_* fields). Variants are chosen on development data only
+(synthetic + GuitarSet player 00); GuitarSet player 03 and Winterreise are held out.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import re
 import struct
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +43,17 @@ from tests.analysis_fixtures import (  # noqa: E402
     mirex_key_score,
 )
 
-from xsample.analysis import beat_dbn, beat_model  # noqa: E402
+from xsample.analysis import beat_dbn, beat_model, chord_model, hcqt  # noqa: E402
 from xsample.analysis.dsp import ANALYSIS_RATE, FeatureExtractor  # noqa: E402
-from xsample.analysis.harmony import analyze_harmony  # noqa: E402
+from xsample.analysis.harmony import (  # noqa: E402
+    CHORD_LABELS,
+    ChordSegment,
+    analyze_harmony,
+    chord_emissions,
+    estimate_keys,
+    model_chords,
+    model_chroma,
+)
 from xsample.analysis.rhythm import analyze_rhythm, apply_tracked_beats  # noqa: E402
 from xsample.audio.ffmpeg import decode_f32  # noqa: E402
 
@@ -51,6 +65,19 @@ BEAT_MODEL: Any = None  # beat_model.BeatTracker when --beat-model is given
 # Whether the model's training data contains the dataset (beat_this_annotations repository).
 TRAINING_OVERLAP = {"GuitarSet": True, "MusicNet": False, "BabySlakh": False}
 NEURAL: dict[str, Any] = {}  # beats/downbeats/timing of the last analysed file
+CHORD_MODEL: Any = None  # chord_model.ChordRecognizer when --chord-model is given
+CHORDS: dict[str, Any] = {}  # model output, grid and timing of the last analysed file
+CHORD_VARIANTS = {
+    "frame": ("frame", 0.0),
+    "beat": ("beat", 0.0),
+    "vit50": ("beat-viterbi", 0.5),
+    "vit70": ("beat-viterbi", 0.7),
+    "vit85": ("beat-viterbi", 0.85),
+    "vit95": ("beat-viterbi", 0.95),
+    # Fixed before evaluation, not tuned: geometric mean of the model's and the DSP
+    # recognizer's per-beat probabilities, argmax.
+    "hybrid": ("hybrid", 0.0),
+}
 
 
 def pitch_class(name: str) -> int:
@@ -168,7 +195,91 @@ def analyse(path: Path) -> tuple[Any, Any, float, float]:
         t2 = time.perf_counter()
         dbn = beat_dbn.decode(beat, down)
         NEURAL.update(dbn_beats=dbn.beats, dbn_downs=dbn.downbeats, dbn_s=time.perf_counter() - t2)
+    CHORDS.clear()
+    if CHORD_MODEL is not None:
+        model_output(path)
+        grid = (tracked.beats, tracked.downbeats) if BEAT_MODEL is not None else None
+        CHORDS.update(features=features, grid=grid or (rhythm.beats, rhythm.downbeats))
     return rhythm, harmony, secs, features.duration_samples / ANALYSIS_RATE
+
+
+def model_output(path: Path) -> None:
+    """CREMA output for a file, as the analysis job computes it (FFmpeg at 44.1 kHz)."""
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    stream = hcqt.HCQTStream()
+    for chunk in decode_f32(path, out_channels=1, sample_rate=hcqt.SAMPLE_RATE):
+        stream.push(np.ascontiguousarray(chunk[:, 0]))
+    x = stream.finish()
+    t1 = time.perf_counter()
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    out = CHORD_MODEL.predict(x)
+    CHORDS.update(
+        output=out,
+        hcqt_s=t1 - t0,
+        model_s=time.perf_counter() - t1,
+        hcqt_peak_mib=peak / 2**20,
+    )
+
+
+def hybrid_chords(out_model: Any, features: Any, beats: Any, duration: float) -> list[Any]:
+    bounds = chord_model.segment_bounds(beats, duration)
+    _, p_model = chord_model.segment_probs(out_model, bounds)
+    dsp_logp, _ = chord_emissions(features, bounds)
+    p_dsp = np.full_like(p_model, 1.0 / p_model.shape[1])  # segments past the last DSP frame
+    e = np.exp(dsp_logp - dsp_logp.max(axis=1, keepdims=True))
+    p_dsp[: len(e)] = e / e.sum(axis=1, keepdims=True)
+    states = np.argmax(0.5 * np.log(p_model + 1e-9) + 0.5 * np.log(p_dsp + 1e-9), axis=1)
+    out: list[Any] = []
+    for i, s in enumerate(states):
+        label = CHORD_LABELS[s] if s < len(CHORD_LABELS) else (None, None)
+        if out and (out[-1].root, out[-1].quality) == label:
+            out[-1].end = float(bounds[i + 1])
+        else:
+            out.append(ChordSegment(float(bounds[i]), float(bounds[i + 1]), *label, None, 1.0))
+    return out
+
+
+def chord_model_fields(ref_key: Any, chords: Any) -> dict[str, Any]:
+    """Chord and key scores of every model variant (only with --chord-model)."""
+    if not CHORDS:
+        return {}
+    features, (beats, downbeats) = CHORDS["features"], CHORDS["grid"]
+    out_model = CHORDS["output"]
+    beats_arr = np.asarray(beats, np.float64)
+    downs_arr = np.asarray(downbeats, np.float64)
+    duration = features.duration_samples / ANALYSIS_RATE
+    pitch = model_chroma(out_model, len(features.chroma), features.chroma_fps)
+    out: dict[str, Any] = {
+        "cm_hcqt_s": round(CHORDS["hcqt_s"], 2),
+        "cm_model_s": round(CHORDS["model_s"], 2),
+        "cm_hcqt_peak_mib": round(CHORDS["hcqt_peak_mib"], 1),
+    }
+    # The production configuration (chord_model.DECODING, harmony.MODEL_KEY_EVIDENCE).
+    prod = analyze_harmony(features, beats, downbeats, [], model=out_model)
+    if chords:
+        out["cm_production_majmin"] = round(chord_overlap(est_chords(prod), chords, True), 3)
+        out["cm_production_full"] = round(chord_overlap(est_chords(prod), chords, False), 3)
+    if ref_key is not None:
+        k = prod.key_candidates[0]
+        out["cm_production_key"] = k.label
+        out["cm_production_key_mirex"] = mirex_key_score((k.tonic, k.mode), ref_key)
+    for name, (method, stay) in CHORD_VARIANTS.items():
+        if method == "hybrid":
+            est = hybrid_chords(out_model, features, beats_arr, duration)
+        else:
+            est = model_chords(out_model, beats_arr, duration, method, stay)
+        est_t = [(c.start, c.end, c.root, c.quality) for c in est]
+        if chords:
+            out[f"cm_{name}_majmin"] = round(chord_overlap(est_t, chords, True), 3)
+            out[f"cm_{name}_full"] = round(chord_overlap(est_t, chords, False), 3)
+        if ref_key is not None:
+            for kname, prof in (("key1", None), ("key2", pitch)):
+                cands, _, _ = estimate_keys(features, est, downs_arr, pitch_profile=prof)
+                k = cands[0]
+                out[f"cm_{name}_{kname}_mirex"] = mirex_key_score((k.tonic, k.mode), ref_key)
+    return out
 
 
 def dspgrid_fields(ref_key: Any, chords: Any) -> dict[str, Any]:
@@ -294,6 +405,7 @@ def guitarset(limit: int | None) -> list[dict[str, Any]]:
             "analysis_s": round(secs, 2),
         }
         row.update(dspgrid_fields(ref_key, chords if row["part"] == "comp" else None))
+        row.update(chord_model_fields(ref_key, chords if row["part"] == "comp" else None))
         if row["part"] == "comp" and chords:
             row["chord_majmin"] = round(chord_overlap(est_chords(harmony), chords, True), 3)
             row["chord_full"] = round(chord_overlap(est_chords(harmony), chords, False), 3)
@@ -358,6 +470,7 @@ def musicnet(limit: int | None) -> list[dict[str, Any]]:
             row["key_ref"] = f"{tonic} {mode}"
             row["key_mirex"] = mirex_key_score((key.tonic, key.mode), (pitch_class(tonic), mode))
             row.update(dspgrid_fields((pitch_class(tonic), mode), None))
+            row.update(chord_model_fields((pitch_class(tonic), mode), None))
         violin = [
             (int(r["start_time"]) / sr, int(r["end_time"]) / sr, int(r["note"]))
             for r in labels
@@ -479,6 +592,7 @@ def winterreise(limit: int | None) -> list[dict[str, Any]]:
             row["nn_downbeat_f"] = round(f_measure(list(NEURAL["downs"]), downs), 3)
             row["nn_backend"] = NEURAL["backend"]
         row.update(dspgrid_fields(ref_key, chords))
+        row.update(chord_model_fields(ref_key, chords))
         out.append(row)
         print(json.dumps(row), flush=True)
     return out
@@ -544,6 +658,8 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         groups.setdefault(r["dataset"], []).append(r)
         if r["dataset"] == "GuitarSet":
             groups.setdefault(f"GuitarSet {r['style']} {r['part']}", []).append(r)
+            # Player 00 is development data for model decoding choices; 03 is held out.
+            groups.setdefault(f"GuitarSet player {r['item'][:2]}", []).append(r)
         if r["dataset"] == "MusicNet":
             groups.setdefault(f"MusicNet {r['ensemble']}", []).append(r)
     keys = (
@@ -569,6 +685,16 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "chord_full",
         "melody_note_acc",
         "violin_melody_note_acc",
+        "cm_hcqt_s",
+        "cm_model_s",
+        *(
+            f"cm_{v}_{m}"
+            for v in CHORD_VARIANTS
+            for m in ("majmin", "full", "key1_mirex", "key2_mirex")
+        ),
+        "cm_production_key_mirex",
+        "cm_production_majmin",
+        "cm_production_full",
     )
     for name, subset in sorted(groups.items()):
         out[name] = {
@@ -587,11 +713,14 @@ if __name__ == "__main__":
         "--datasets", nargs="+", default=["guitarset", "musicnet", "babyslakh", "winterreise"]
     )
     ap.add_argument("--report", type=Path, default=REPORT)
+    ap.add_argument("--chord-model", action="store_true")
     args = ap.parse_args()
-    if args.beat_model:
-        from xsample.config import default_data_dir
+    from xsample.config import default_data_dir
 
+    if args.beat_model:
         BEAT_MODEL = beat_model.BeatTracker(default_data_dir() / "models", args.backend)
+    if args.chord_model:
+        CHORD_MODEL = chord_model.ChordRecognizer(default_data_dir() / "models")
     parts = {
         "guitarset": guitarset,
         "musicnet": musicnet,
@@ -611,6 +740,14 @@ if __name__ == "__main__":
             ],
             "requested_backend": args.backend,
             "training_overlap": TRAINING_OVERLAP,
+        },
+        "chord_model": None
+        if not args.chord_model
+        else {
+            "model": f"{chord_model.DISPLAY_NAME} (BSD-2-Clause), ONNX, CPU",
+            "sha256": chord_model.PINNED[0],
+            "variants": CHORD_VARIANTS,
+            "development": "synthetic + GuitarSet player 00; held out: player 03, Winterreise",
         },
         "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "summary": summarise(rows),

@@ -195,17 +195,19 @@ def verify_project(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
 def analyze_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     from pathlib import Path
 
-    from xsample.analysis import beat_model, run, tagger
+    from xsample.analysis import beat_model, chord_model, run, tagger
     from xsample.project import layout
 
     root = Path(params["project_dir"])
     media = layout.resolve_inside(root, params["media_path"])
     model_dir = params.get("beat_model_dir")
     tagger_dir = params.get("tagger_dir")
+    chord_dir = params.get("chord_model_dir")
     key = run.cache_key(
         params["media_sha256"],
         beat_model.identity() if model_dir is not None else None,
         tagger.identity() if tagger_dir is not None else None,
+        chord_model.identity() if chord_dir is not None else None,
     )
     out = layout.resolve_inside(root, f"{layout.ANALYSIS_RESULTS}/{params['source_id']}/{key}.json")
     ctx.progress(0.0, "Reading audio")
@@ -222,6 +224,7 @@ def analyze_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
             beat_backend=params.get("beat_backend", "cpu"),
             tagger_dir=Path(tagger_dir) if tagger_dir is not None else None,
             tagger_backend=params.get("tagger_backend", "cpu"),
+            chord_model_dir=Path(chord_dir) if chord_dir is not None else None,
         )
     except run.AnalysisCancelledError as exc:
         raise TaskCancelledError() from exc
@@ -238,6 +241,7 @@ def analyze_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
         "cache_key": key,
         "backend": result.backend,
         "beat_tracker": result.beat_tracker.model_dump(),
+        "chord_recognizer": result.chord_recognizer.model_dump(),
         "timings": result.timings.model_dump(),
     }
 

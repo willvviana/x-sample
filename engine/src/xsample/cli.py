@@ -41,6 +41,7 @@ def _serve(args: argparse.Namespace) -> int:
         extra_origins=tuple(args.dev_origin) if args.dev_origin else DEV_UI_ORIGINS,
         enable_test_tasks=args.enable_test_tasks,
         block_network_in_workers=not args.allow_worker_network,
+        chord_engine=args.chord_engine,
     )
     app = create_app(settings)
 
@@ -94,6 +95,13 @@ def main(argv: list[str] | None = None) -> int:
         "--dev-origin", action="append", help="extra allowed browser origin (repeatable)"
     )
     serve.add_argument("--open", action="store_true", help="open the UI in the browser")
+    serve.add_argument(
+        "--chord-engine",
+        choices=["dsp", "crema"],
+        default=os.environ.get("XSAMPLE_CHORD_ENGINE", "dsp"),
+        help="chord recognizer: dsp (default) or crema (experimental; needs the installed "
+        "CREMA export, docs/MODELS.md)",
+    )
     serve.add_argument("--enable-test-tasks", action="store_true", help=argparse.SUPPRESS)
     serve.add_argument("--allow-worker-network", action="store_true", help=argparse.SUPPRESS)
     serve.add_argument("--log-level", default="info", choices=["debug", "info", "warning"])

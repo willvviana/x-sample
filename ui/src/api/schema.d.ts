@@ -647,7 +647,7 @@ export interface components {
     AnalysisResult: {
       /**
        * Schema Version
-       * @default 3
+       * @default 4
        */
       schema_version: number;
       /**
@@ -687,6 +687,7 @@ export interface components {
       created_at: string;
       timings: components["schemas"]["Timings"];
       beat_tracker: components["schemas"]["BeatTrackerOut"];
+      chord_recognizer?: components["schemas"]["ChordRecognizerOut"];
       tagger?: components["schemas"]["TaggerOut"] | null;
       rhythm: components["schemas"]["RhythmOut"];
       harmony: components["schemas"]["HarmonyOut"];
@@ -960,6 +961,43 @@ export interface components {
       label: string;
       /** Confidence */
       confidence: number;
+    };
+    /**
+     * ChordRecognizerOut
+     * @description Which recognizer produced harmony.chords (and the chord evidence of the key).
+     */
+    ChordRecognizerOut: {
+      /**
+       * Method
+       * @enum {string}
+       */
+      method: "dsp" | "model";
+      /** Model Id */
+      model_id?: string | null;
+      /** Model Name */
+      model_name?: string | null;
+      /** Model Sha256 */
+      model_sha256?: string | null;
+      /** License */
+      license?: string | null;
+      /**
+       * Backend
+       * @default cpu
+       * @constant
+       */
+      backend: "cpu";
+      /**
+       * Decoding
+       * @description how frame probabilities became chord segments (model only)
+       */
+      decoding?: string | null;
+      /**
+       * Experimental
+       * @default false
+       */
+      experimental: boolean;
+      /** Notes */
+      notes?: string[];
     };
     /** Clip */
     Clip: {
@@ -1838,6 +1876,11 @@ export interface components {
        * @default 0
        */
       tagger_s: number;
+      /**
+       * Chord Model S
+       * @default 0
+       */
+      chord_model_s: number;
       /** Rhythm S */
       rhythm_s: number;
       /** Harmony S */

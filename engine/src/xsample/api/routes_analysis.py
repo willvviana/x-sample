@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from xsample.analysis import beat_model, tagger
+from xsample.analysis import beat_model, chord_model, tagger
 from xsample.analysis.effective import EffectiveAnalysis, effective
 from xsample.analysis.run import cache_key
 from xsample.analysis.schema import ANALYZER_VERSION, AnalysisResult
@@ -143,12 +143,21 @@ def build_analysis_router(state: EngineState) -> APIRouter:
         gpu = detected.get("directml", {}).get("state") == "available"
         return {"tagger_dir": str(models_dir), "tagger_backend": "directml" if gpu else "cpu"}
 
+    def chord_model_params() -> dict[str, Any]:
+        """CREMA chord model directory, only when the experimental engine is enabled in the
+        settings and its export is installed; the worker falls back to DSP if it fails."""
+        models_dir = state.settings.models_dir
+        if state.settings.chord_engine != "crema" or not chord_model.installed(models_dir):
+            return {}
+        return {"chord_model_dir": str(models_dir)}
+
     def expected_key(media_sha256: str) -> str:
         models_dir = state.settings.models_dir
         return cache_key(
             media_sha256,
             beat_model.identity() if beat_model.installed(models_dir) else None,
             tagger.identity() if tagger.installed(models_dir) else None,
+            chord_model.identity() if chord_model_params() else None,
         )
 
     def view(source_id: str) -> AnalysisView:
@@ -199,7 +208,11 @@ def build_analysis_router(state: EngineState) -> APIRouter:
             return current
         _, params, _ = locate(source_id)
         frames, rate = int(params["frames"]), int(params["sample_rate"])
-        model = {**beat_model_params(frames, rate), **tagger_params(frames, rate)}
+        model = {
+            **beat_model_params(frames, rate),
+            **tagger_params(frames, rate),
+            **chord_model_params(),
+        }
         state.jobs.submit("analyze_audio", {**params, **model})
         return view(source_id)
 

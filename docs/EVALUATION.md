@@ -423,7 +423,7 @@ the user may need to reject. One performance by one singer is too narrow to call
 rule (≥ 5 pieces each way, pooled); `tagger.EVALUATED` was **not** changed (it changes the
 tagger identity and the UI's wording; proposed for approval).
 
-### CREMA chord model (bmcfee/crema, BSD-2-Clause) — experiment, not integrated
+### CREMA chord model (bmcfee/crema, BSD-2-Clause) — experiment (integration: next section)
 
 - **Source and license:** `training/chords/resources/{model.h5, model_spec.pkl, pump.pkl}` at
   commit `d46b867` (2019), verified by Git blob hash; the repository license (BSD-2-Clause,
@@ -471,3 +471,94 @@ just below on Winterreise; the held-out GuitarSet player stays below (0.62). Int
 needs the NumPy CQT front end with a parity test against librosa, pinned hashes, an ADR,
 beat-synchronous smoothing, and key estimation from its chord output; it is proposed, not
 done.
+
+## CREMA chord integration (experimental, opt-in, ADR-0014), 2026-10-29
+
+CREMA now runs inside the analysis job when `--chord-engine crema` is set and the pinned
+export is installed; the DSP recognizer stays the default and the fallback. Results from
+`tools/bench_synthetic.py --chord-model` and `tools/eval_real_audio.py --beat-model
+--chord-model` (reports `test-reports/synthetic_bench_crema.json`,
+`test-reports/real_audio_eval_crema.json`; beat grid = Beat This! on DirectML, as in
+production).
+
+**Development vs held-out data.** Decoding and key evidence were chosen on the synthetic set
+and GuitarSet player 00 only. GuitarSet player 03, Winterreise HU33 and MusicNet are held
+out; nothing was changed after looking at them.
+
+### Front-end parity (NumPy HCQT vs pumpp 0.6.0 + librosa 0.10.2.post1)
+
+Same samples into both (`librosa.load` at 44.1 kHz), all 61 evaluation files (13 synthetic,
+24 GuitarSet, 24 Winterreise; 80 min of real audio):
+
+| | synthetic | real |
+|---|---|---|
+| mean \|Δ\| (dB) | 0.0008 | 0.0009 |
+| max \|Δ\| where reference > −60 dB | 1.5 | 8.1 |
+| CREMA frame argmax agreement (min / mean) | 1.000 / 1.000 | 0.992 / 0.9994 |
+
+The large differences sit in the first and last frame of a file in the lowest bins near the
+−80 dB floor: an edge effect of the different half-band filters (soxr `soxr_hq` in librosa,
+a 129-tap Kaiser FIR here) with zero padding. On the unit-test signal the difference is
+≤ 0.08 dB wherever the reference is above −20 dB. The ONNX export rebuilt by
+`tools/export_crema.py` is bit-identical in output to the experiment's graph.
+
+### Decoding and key variants (maj/min chord overlap; key MIREX score)
+
+| Variant | Synthetic (dev) | GS p00 (dev) | GS p03 (held out) | Winterreise (held out) |
+|---|---|---|---|---|
+| DSP production `dsp-0.2.1` | 0.859 | 0.699 | 0.432 | 0.673 |
+| CREMA per-frame argmax | 0.943 | 0.848 | 0.613 | 0.688 |
+| **CREMA beat-mean argmax (chosen)** | **0.956** | **0.863** | **0.614** | **0.680** |
+| CREMA beat HMM, stay 0.5 / 0.85 | 0.939 / 0.920 | 0.818 / 0.772 | 0.483 / 0.463 | 0.581 / 0.548 |
+| Hybrid: geometric mean CREMA × DSP per beat (fixed, untuned) | 0.909 | 0.839 | 0.516 | 0.744 |
+
+Smoothing on top of CREMA's BiGRU output hurts at every stay probability tried. The hybrid
+lost on both development sets and is not used, although it is the best variant on
+Winterreise (chords 0.744, key 0.904): choosing it would mean selecting on held-out data. It
+is recorded as a candidate to test on a new held-out set.
+
+Key evidence from the model (with beat-mean chords): K1 = CREMA chords as the tonic evidence;
+K2 = also CREMA's pitch-class activations instead of the DSP chroma profile.
+
+| Key | Synthetic (dev) | GS p00 (dev) | GS p03 | Winterreise | MusicNet (n = 7) |
+|---|---|---|---|---|---|
+| DSP production | 0.892 | 0.713 | 0.404 | 0.867 | 0.800 |
+| K1 | 0.892 | 0.733 | 0.554 | 0.833 | 0.686 |
+| **K2 (chosen on dev)** | 0.892 | **0.804** | 0.471 | 0.812 | 0.829 |
+
+### Production configuration vs the DSP analyzer, per item
+
+| Data | n | maj/min | full | better / worse (±0.02) | key | key better / worse |
+|---|---|---|---|---|---|---|
+| Synthetic (dev) | 13 | 0.859 → **0.956** | 0.718 → 0.875 | 6 / 0 | 0.892 → 0.892 | 0 / 0 |
+| GuitarSet p00 comps (dev) | 12 | 0.699 → **0.863** | 0.366 → 0.668 | 10 / 1 | 0.713 → 0.804 (24) | 5 / 1 |
+| GuitarSet p03 comps (held out) | 10 | 0.432 → 0.614 | 0.289 → 0.509 | 9 / 1 | 0.404 → 0.471 (24) | 7 / 3 |
+| Winterreise HU33 (held out) | 24 | 0.673 → 0.680 | 0.514 → 0.575 | 10 / 9 | 0.867 → 0.812 | 2 / 3 |
+| MusicNet (held out, key only) | 7 | — | — | — | 0.800 → 0.829 | 1 / 1 |
+
+Regressions: `00_Funk3-112-C#_comp` 0.93 → 0.81; `03_Jazz3-137-Eb_comp` 0.49 → 0.00 (most of
+its reference chords are rootless voicings such as `D#:maj7(*1)/5`, which the maj/min rule
+excludes, so only a few seconds are scored; CREMA hears Bb7/E7 there); Winterreise D911-18
+0.58 → 0.36, D911-17 0.65 → 0.57, D911-10 0.90 → 0.83, D911-14 0.63 → 0.56, D911-15
+0.46 → 0.41 (nine songs worse by more than 0.02). Key: three Winterreise songs (D911-07, -15,
+-18) and two GuitarSet p03 takes (Funk1-114-Ab, Funk2-119-G) lose the exact key; one
+GuitarSet p00 solo and one MusicNet movement (2678) drop to a related key.
+
+**Acceptance target (chord maj/min ≥ 0.70): not achieved on independent data.** Held-out
+results are 0.614 (GuitarSet player 03) and 0.680 (Winterreise). The target is met only on
+the development sets (synthetic 0.956, GuitarSet player 00 0.863), which do not count as
+validation. The key target (≥ 0.80) is likewise not met on GuitarSet p03 (0.471).
+
+### Resources (reference machine, CPU)
+
+- **Front end + model, all real files (119 min):** HCQT incl. FFmpeg decode 41.8 s
+  (3.5 s per 10 min), ONNX 2.4 s (0.2 s per 10 min); front-end Python heap peak ≤ 23 MiB per
+  file. The librosa front end took 14.6 s for 80 min (1.8 s per 10 min, without decode).
+- **10 min through the API and a real worker** (`test_long_audio`, model on): chord step
+  3.5 s of 19.4 s total; worker peak 320 MiB (202 MiB at 1 min; +118 MiB for 9 more minutes,
+  i.e. frame-rate features of all analyzers). The job estimate adds 400 MiB.
+- **Chunking:** the GRUs' hard-sigmoid gates saturate, so state carries over minutes. Over
+  80 min of concatenated evaluation features, 4096-frame chunks with 256 frames of context
+  agreed with whole-sequence inference on only 96.4 % of frames; 16384-frame chunks with
+  2048 frames of context agreed on 99.65 %. Pieces up to 25 min run whole (as the research
+  implementation does); one 20480-frame run commits ~215 MiB (76 MiB per 10 min).

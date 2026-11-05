@@ -370,3 +370,61 @@ def test_ten_minute_analysis_with_models_memory_is_bounded(
         f"analysis_10min_models_{backend}",
         {"growth_mib": round(growth, 1), **{f"{k}s": v for k, v in measured.items()}},
     )
+
+
+def test_ten_minute_analysis_with_chord_model_memory_is_bounded(
+    settings: Any, auth: dict[str, str], tmp_path: Path
+) -> None:
+    """The experimental CREMA chord engine (CPU) through the API and a real worker."""
+    import shutil
+    from dataclasses import replace
+
+    from tests.conftest import BASE_URL
+    from xsample.analysis import chord_model
+    from xsample.api.app import create_app
+    from xsample.config import default_data_dir
+    from xsample.jobs.kinds import CHORD_MODEL_RAM
+
+    real = default_data_dir() / "models"
+    if not chord_model.installed(real):
+        pytest.skip("CREMA chord export is not installed")
+    target = chord_model.model_file(settings.models_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(chord_model.model_file(real), target)
+    measured: dict[str, Any] = {}
+    app = create_app(replace(settings, chord_engine="crema"))
+    with TestClient(app, base_url=BASE_URL) as client:
+        _project(client, auth, "LongChords")
+        for seconds in (60, 600):
+            job, _ = _import(
+                client, auth, _musical_wav(tmp_path / f"groove_{seconds}.wav", seconds)
+            )
+            assert job["state"] == "succeeded", job
+            view = client.get("/api/project", headers=auth).json()
+            source = next(
+                s for s in view["sources"] if s["original_name"] == f"groove_{seconds}.wav"
+            )
+            ajob, wall = _analyse(client, auth, source["id"])
+            assert ajob["state"] == "succeeded", ajob
+            assert ajob["params"]["chord_model_dir"] == str(settings.models_dir)
+            url = f"/api/project/sources/{source['id']}/analysis"
+            result = client.get(url, headers=auth).json()
+            assert result["status"] == "ready"
+            rec = result["result"]["chord_recognizer"]
+            assert rec["method"] == "model" and rec["backend"] == "cpu" and rec["notes"] == []
+            chords = result["result"]["harmony"]["chords"]
+            assert chords and chords[-1]["end"] == source["media"]["frames"]
+            measured[seconds] = {
+                "wall_s": round(wall, 2),
+                "worker_peak_mib": round(ajob["peak_worker_memory_bytes"] / MiB, 1),
+                "chord_model_s": result["result"]["timings"]["chord_model_s"],
+                "total_s": result["result"]["timings"]["total_s"],
+                "chords": len(chords),
+            }
+    growth = measured[600]["worker_peak_mib"] - measured[60]["worker_peak_mib"]
+    assert growth < 200, measured
+    assert measured[600]["worker_peak_mib"] < (600 * MiB + CHORD_MODEL_RAM) / MiB, measured
+    _report(
+        "analysis_10min_chord_model_cpu",
+        {"growth_mib": round(growth, 1), **{f"{k}s": v for k, v in measured.items()}},
+    )

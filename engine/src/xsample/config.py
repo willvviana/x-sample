@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 GiB = 1024**3
 DEFAULT_PORT = 8765
@@ -55,6 +56,9 @@ class EngineSettings:
     preview_max_seconds: float = 120.0
     max_recording_seconds: int = 4 * 3600
     detect_on_startup: bool = True
+    # Chord recognizer: "dsp" (default) or "crema", the experimental CREMA model
+    # (ADR-0014). CREMA is used only when its pinned export is installed; otherwise DSP.
+    chord_engine: Literal["dsp", "crema"] = "dsp"
 
     @property
     def allowed_hosts(self) -> frozenset[str]:

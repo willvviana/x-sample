@@ -1,4 +1,8 @@
-"""Key (global and local), chords with bass/inversions, harmonic rhythm and melody (DSP)."""
+"""Key (global and local), chords with bass/inversions, harmonic rhythm and melody.
+
+DSP throughout, except that chords (and their influence on the key) can come from the optional
+CREMA model (chord_model.py) when it is enabled and installed.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +12,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 
+from xsample.analysis import chord_model
 from xsample.analysis.dsp import ANALYSIS_RATE, PITCH_HOP, Features
 
 F64 = npt.NDArray[np.float64]
@@ -22,13 +27,7 @@ MINOR_PROFILE = np.array([5.0, 2.0, 3.5, 4.5, 2.0, 4.0, 2.0, 4.5, 3.5, 2.0, 3.5,
 # Chord vocabulary: triads plus the seventh chords common in piano/R&B harmony.
 # Seventh chords must earn their extra note over the plain triad.
 SEVENTH_PENALTY = 0.01
-QUALITIES: dict[str, tuple[int, ...]] = {
-    "maj": (0, 4, 7),
-    "min": (0, 3, 7),
-    "7": (0, 4, 7, 10),
-    "maj7": (0, 4, 7, 11),
-    "min7": (0, 3, 7, 10),
-}
+QUALITIES: dict[str, tuple[int, ...]] = chord_model.INTERVALS
 NO_CHORD = "N"
 # Chord HMM. A change costs log(STAY / ((1 - STAY) / 60)) = 5.8 nats; with the emission
 # scale that is a cosine margin of ~0.19 summed over the beats of the new chord. At 12 it
@@ -37,6 +36,11 @@ NO_CHORD = "N"
 # and one GuitarSet player (results are flat from 20 to 45); the other player is held out.
 CHORD_EMISSION_SCALE = 30.0
 CHORD_STAY = 0.85
+# With model chords, what the key estimate takes from the model (chosen on development data
+# only, docs/EVALUATION.md): "chords" = the model's chords give the tonic evidence (chord-root
+# shares); "chords+pitch" = also its pitch-class activations replace the DSP chroma profile
+# (equal on the synthetic set, better on GuitarSet player 00).
+MODEL_KEY_EVIDENCE = "chords+pitch"
 
 
 @dataclass
@@ -155,18 +159,12 @@ def _softmax(x: F64, temp: float) -> F64:
     return out
 
 
-def recognise_chords(features: Features, beats: F64) -> list[ChordSegment]:
-    """Beat-synchronous template matching (treble chroma + bass) with Viterbi smoothing."""
+def chord_emissions(features: Features, bounds: F64) -> tuple[F64, F64]:
+    """Per-segment chord log-emissions (61 states, harmony.CHORD_LABELS + no-chord) and mean
+    bass chroma for segments between `bounds` (seconds). Segments starting past the last
+    chroma frame are dropped."""
     c, b = features.chroma.astype(np.float64), features.bass_chroma.astype(np.float64)
-    if len(c) == 0:
-        return []
     fps = features.chroma_fps
-    duration = len(c) / fps
-    if len(beats) >= 4:
-        bounds = np.concatenate([[0.0], beats[beats > 0], [duration]])
-    else:
-        bounds = np.arange(0.0, duration + 0.5, 0.5)
-    bounds = np.unique(np.clip(bounds, 0.0, duration))
     frames = np.clip(np.round(bounds * fps).astype(int), 0, len(c))
     segs = [(a, max(a + 1, z)) for a, z in itertools.pairwise(frames) if a < len(c)]
     treble = np.array([c[a:z].mean(axis=0) for a, z in segs])
@@ -184,11 +182,27 @@ def recognise_chords(features: Features, beats: F64) -> list[ChordSegment]:
         [SEVENTH_PENALTY if q not in ("maj", "min") else 0.0 for _, q in CHORD_LABELS]
     )
     sim = sim - penalty
-    n, k = sim.shape
     no_chord = np.where(energy < 0.05, 1.0, 0.0)  # silent segments
     obs = np.concatenate([sim, (0.55 + 0.5 * no_chord)[:, None]], axis=1)
-    logp = CHORD_EMISSION_SCALE * obs
-    states = k + 1
+    out: F64 = CHORD_EMISSION_SCALE * obs
+    return out, bass
+
+
+def recognise_chords(features: Features, beats: F64) -> list[ChordSegment]:
+    """Beat-synchronous template matching (treble chroma + bass) with Viterbi smoothing."""
+    c = features.chroma
+    if len(c) == 0:
+        return []
+    fps = features.chroma_fps
+    duration = len(c) / fps
+    if len(beats) >= 4:
+        bounds = np.concatenate([[0.0], beats[beats > 0], [duration]])
+    else:
+        bounds = np.arange(0.0, duration + 0.5, 0.5)
+    bounds = np.unique(np.clip(bounds, 0.0, duration))
+    logp, bass = chord_emissions(features, bounds)
+    n, states = logp.shape
+    k = states - 1
     trans = np.full((states, states), np.log((1.0 - CHORD_STAY) / (states - 1)))
     np.fill_diagonal(trans, np.log(CHORD_STAY))
     score = logp[0].copy()
@@ -222,6 +236,32 @@ def recognise_chords(features: Features, beats: F64) -> list[ChordSegment]:
             prev.end = end
         else:
             out.append(ChordSegment(float(start), float(end), root, quality, bass_pc, conf))
+    return out
+
+
+def model_chords(
+    model: chord_model.ChordModelOutput,
+    beats: F64,
+    duration: float,
+    method: str = chord_model.DECODING,
+    stay: float = chord_model.STAY,
+) -> list[ChordSegment]:
+    out = []
+    for seg in chord_model.decode(model, beats, duration, method, stay):
+        label = chord_model.STATES[seg.state]
+        root, quality = label if label is not None else (None, None)
+        out.append(ChordSegment(seg.start, seg.end, root, quality, seg.bass, seg.confidence))
+    return out
+
+
+def model_chroma(model: chord_model.ChordModelOutput, n_frames: int, fps: float) -> F64:
+    """The model's pitch-class activations on the DSP chroma frame grid."""
+    if len(model.pitch) == 0:
+        return np.zeros((n_frames, 12))
+    idx = np.minimum(
+        (np.arange(n_frames) / fps / chord_model.FRAME_S).astype(np.int64), len(model.pitch) - 1
+    )
+    out: F64 = model.pitch[idx].astype(np.float64)
     return out
 
 
@@ -285,11 +325,16 @@ def estimate_keys(
     downbeats: F64 | None = None,
     window_s: float = 16.0,
     hop_s: float = 4.0,
+    pitch_profile: F64 | None = None,
 ) -> tuple[list[KeyCandidate], float, list[KeySegment]]:
+    """Global key candidates and local key regions. `pitch_profile` (frames of the DSP chroma
+    grid x 12) replaces the treble chroma; frame weights still come from the DSP chroma."""
     c, b = features.chroma.astype(np.float64), features.bass_chroma.astype(np.float64)
     if len(c) == 0:
         return [], 0.0, []
     weights = np.linalg.norm(c, axis=1)
+    if pitch_profile is not None:
+        c = pitch_profile
     prof = (c * weights[:, None]).sum(axis=0)
     bprof = (b * weights[:, None]).sum(axis=0)
     phrase_bass = phrase_start_bass(features, downbeats if downbeats is not None else np.zeros(0))
@@ -428,11 +473,26 @@ def melody(
 
 
 def analyze_harmony(
-    features: Features, beats: list[float], downbeats: list[float], onsets: list[float]
+    features: Features,
+    beats: list[float],
+    downbeats: list[float],
+    onsets: list[float],
+    model: chord_model.ChordModelOutput | None = None,
 ) -> HarmonyResult:
+    """With `model` (CREMA output), chords come from the model and the key uses them as set
+    by MODEL_KEY_EVIDENCE; everything else stays DSP."""
     beats_arr = np.asarray(beats, dtype=np.float64)
-    chords = recognise_chords(features, beats_arr)
-    cands, conf, local = estimate_keys(features, chords, np.asarray(downbeats, dtype=np.float64))
+    pitch = None
+    if model is None:
+        chords = recognise_chords(features, beats_arr)
+    else:
+        duration = features.duration_samples / ANALYSIS_RATE
+        chords = model_chords(model, beats_arr, duration)
+        if MODEL_KEY_EVIDENCE == "chords+pitch":
+            pitch = model_chroma(model, len(features.chroma), features.chroma_fps)
+    cands, conf, local = estimate_keys(
+        features, chords, np.asarray(downbeats, dtype=np.float64), pitch_profile=pitch
+    )
     notes: list[str] = []
     harmonic_rhythm = changes_per_bar = None
     real = [ch for ch in chords if ch.root is not None]

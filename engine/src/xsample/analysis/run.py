@@ -5,6 +5,8 @@ memory does not grow with the raw audio length (features are kept at frame rate 
 the Beat This! model is installed, beats and downbeats come from it (beat_model.py) and the
 DSP tracker remains the fallback. When the PANNs tagger is installed, a second streamed pass
 at 32 kHz tags instruments, vocals and genres (tagger.py); otherwise they are unavailable.
+When the experimental CREMA chord engine is requested, a streamed pass at 44.1 kHz computes
+its HCQT and the model's chords replace the DSP chords (chord_model.py); DSP is the fallback.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from xsample.analysis import beat_model, tagger
+from xsample.analysis import beat_model, chord_model, hcqt, tagger
 from xsample.analysis.dsp import ANALYSIS_RATE, FeatureExtractor, Features
 from xsample.analysis.harmony import PITCH_CLASSES, HarmonyResult, analyze_harmony
 from xsample.analysis.rhythm import RhythmResult, analyze_rhythm, apply_tracked_beats
@@ -32,6 +34,7 @@ from xsample.analysis.schema import (
     BoundariesOut,
     BoundaryEdge,
     ChordOut,
+    ChordRecognizerOut,
     ContourPoint,
     HarmonyOut,
     KeyOut,
@@ -68,7 +71,10 @@ class AnalysisCancelledError(Exception):
 
 
 def cache_key(
-    media_sha256: str, beat_model_id: str | None = None, tagger_id: str | None = None
+    media_sha256: str,
+    beat_model_id: str | None = None,
+    tagger_id: str | None = None,
+    chord_model_id: str | None = None,
 ) -> str:
     """Key of the sidecar for this audio, analyzer version and models.
 
@@ -80,6 +86,8 @@ def cache_key(
         material.append({"beat_model": beat_model_id})
     if tagger_id is not None:
         material.append({"tagger": tagger_id})
+    if chord_model_id is not None:
+        material.append({"chord_model": chord_model_id})
     blob = json.dumps(material, sort_keys=True).encode()
     return hashlib.sha256(blob).hexdigest()[:20]
 
@@ -130,6 +138,7 @@ def build_result(
     sidecar_key: str | None = None,
     tagger_out: TaggerOut | None = None,
     tags: TagFields | None = None,
+    chord_recognizer: ChordRecognizerOut | None = None,
 ) -> AnalysisResult:
     tracker = beat_tracker or BeatTrackerOut(method="dsp")
     genres, instruments, vocals = tags or (
@@ -254,6 +263,7 @@ def build_result(
         created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         timings=timings,
         beat_tracker=tracker,
+        chord_recognizer=chord_recognizer or ChordRecognizerOut(method="dsp"),
         tagger=tagger_out,
         rhythm=rhythm_out,
         harmony=harmony_out,
@@ -339,9 +349,11 @@ def analyze_file(
     beat_backend: str = "cpu",
     tagger_dir: Path | None = None,
     tagger_backend: str = "cpu",
+    chord_model_dir: Path | None = None,
 ) -> AnalysisResult:
     """Analyse one file. With `beat_model_dir`, beats come from the installed model; with
-    `tagger_dir`, instruments, vocals and genres come from the installed tagger.
+    `tagger_dir`, instruments, vocals and genres come from the installed tagger; with
+    `chord_model_dir`, chords (and their part of the key evidence) come from CREMA.
 
     The sidecar key reflects the request (models installed or not); `beat_tracker` and
     `tagger` in the result say what actually ran, including fallbacks and load failures.
@@ -386,8 +398,18 @@ def analyze_file(
     if cancelled():
         raise AnalysisCancelledError
     t2 = time.perf_counter()
+    model_out: chord_model.ChordModelOutput | None = None
+    recognizer = ChordRecognizerOut(method="dsp")
+    if chord_model_dir is not None:
+        progress(0.77, "Chords (model)")
+        model_out, recognizer = _recognise_chords(
+            chord_model_dir, media_path, decode, sample_rate, frames, progress, cancelled
+        )
+    t_chords = time.perf_counter()
     progress(0.85, "Key, chords and melody")
-    harmony = analyze_harmony(features, rhythm.beats, rhythm.downbeats, rhythm.onsets)
+    harmony = analyze_harmony(
+        features, rhythm.beats, rhythm.downbeats, rhythm.onsets, model=model_out
+    )
     if cancelled():
         raise AnalysisCancelledError
     t3 = time.perf_counter()
@@ -406,8 +428,9 @@ def analyze_file(
         decode_features_s=round(t1 - t0, 3),
         beat_model_s=round(t_model - t1, 3),
         tagger_s=round(t5 - t4, 3),
+        chord_model_s=round(t_chords - t2, 3),
         rhythm_s=round(t2 - t_model, 3),
-        harmony_s=round(t3 - t2, 3),
+        harmony_s=round(t3 - t_chords, 3),
         structure_s=round(t4 - t3, 3),
         total_s=round(t5 - t0, 3),
     )
@@ -426,9 +449,75 @@ def analyze_file(
             media_sha256,
             beat_model.identity() if use_model else None,
             tagger.identity() if tagger_dir is not None else None,
+            chord_model.identity() if chord_model_dir is not None else None,
         ),
         tagger_out=tagger_out,
         tags=tags,
+        chord_recognizer=recognizer,
+    )
+
+
+def _recognise_chords(
+    models_dir: Path,
+    media_path: Path,
+    decode: Callable[..., Any],
+    sample_rate: int,
+    frames: int,
+    progress: Callable[[float, str], None],
+    cancelled: Callable[[], bool],
+) -> tuple[chord_model.ChordModelOutput | None, ChordRecognizerOut]:
+    """CREMA output for the file, or None with the reason when DSP must be used instead."""
+
+    def dsp(note: str) -> tuple[None, ChordRecognizerOut]:
+        return None, ChordRecognizerOut(method="dsp", notes=[note])
+
+    # The model's front end needs 44.1 kHz, so the audio is read a second time.
+    stream = hcqt.HCQTStream()
+    total = max(1, int(frames * hcqt.SAMPLE_RATE / sample_rate))
+    done = 0
+    for chunk in decode(
+        media_path,
+        out_channels=1,
+        sample_rate=hcqt.SAMPLE_RATE,
+        chunk_frames=CHUNK_FRAMES,
+        cancelled=cancelled,
+    ):
+        if cancelled():
+            raise AnalysisCancelledError
+        mono = np.ascontiguousarray(chunk[:, 0] if chunk.ndim == 2 else chunk, dtype=np.float32)
+        stream.push(mono)
+        done += len(mono)
+        progress(0.77 + 0.05 * min(1.0, done / total), "Chords (model)")
+    x = stream.finish()
+    if len(x) == 0:
+        return dsp("Too short for the chord model (under one 93 ms frame); DSP chords were used.")
+    try:
+        model = chord_model.ChordRecognizer(models_dir)
+    except Exception as exc:
+        # A broken install must not block analysis: report it and use the DSP chords.
+        return dsp(
+            f"The chord model could not be loaded ({type(exc).__name__}: {exc}); "
+            "DSP chords were used."
+        )
+    try:
+        out = model.predict(
+            x,
+            progress=lambda f: progress(0.82 + 0.03 * f, "Chords (model)"),
+            cancelled=cancelled,
+        )
+    except chord_model.ChordModelCancelledError as exc:
+        raise AnalysisCancelledError from exc
+    finally:
+        model.close()
+    return out, ChordRecognizerOut(
+        method="model",
+        model_id=chord_model.MODEL_ID,
+        model_name=chord_model.DISPLAY_NAME,
+        model_sha256=chord_model.PINNED[0],
+        license=chord_model.LICENSE,
+        backend="cpu",
+        decoding=chord_model.decoding_label(),
+        experimental=True,
     )
 
 

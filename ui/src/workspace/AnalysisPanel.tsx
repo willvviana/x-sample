@@ -181,6 +181,17 @@ export function AnalysisPanel({ client, project, preferredSourceId, onGrid, onEr
                 {result.timings.beat_model_s.toFixed(1)} s)
               </>
             ) : null}
+            {result.chord_recognizer?.method === "model" ? (
+              <>
+                {" "}
+                · chords:{" "}
+                <strong data-testid="analysis-chord-model">
+                  {result.chord_recognizer.model_name}
+                </strong>{" "}
+                (experimental) on {result.chord_recognizer.backend.toUpperCase()} (
+                {result.timings.chord_model_s.toFixed(1)} s)
+              </>
+            ) : null}
             {result.tagger ? (
               <>
                 {" "}
@@ -188,7 +199,9 @@ export function AnalysisPanel({ client, project, preferredSourceId, onGrid, onEr
                 {result.tagger.backend.toUpperCase()} ({result.timings.tagger_s.toFixed(1)} s)
               </>
             ) : null}
-            {result.beat_tracker.method === "model" || result.tagger
+            {result.beat_tracker.method === "model" ||
+            result.chord_recognizer?.method === "model" ||
+            result.tagger
               ? " · everything else: signal processing on CPU"
               : " (signal-processing analyzers, no AI model)"}{" "}
             · {result.analyzer_version} · {result.timings.total_s.toFixed(1)} s ·{" "}
@@ -201,6 +214,17 @@ export function AnalysisPanel({ client, project, preferredSourceId, onGrid, onEr
           )}
           {(result.beat_tracker.notes ?? []).map((note) => (
             <p key={note} className="small muted" data-testid="analysis-beat-model-note">
+              {note}
+            </p>
+          ))}
+          {result.chord_recognizer?.method === "model" && result.chord_recognizer.license && (
+            <p className="small muted" data-testid="analysis-chord-model-license">
+              Chord model license: {result.chord_recognizer.license} Decoding:{" "}
+              {result.chord_recognizer.decoding}.
+            </p>
+          )}
+          {(result.chord_recognizer?.notes ?? []).map((note) => (
+            <p key={note} className="small muted" data-testid="analysis-chord-model-note">
               {note}
             </p>
           ))}
