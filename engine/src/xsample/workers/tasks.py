@@ -246,6 +246,31 @@ def analyze_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def separate_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
+    from xsample.separation import job as separation_job
+    from xsample.separation.engine import Cancelled as SeparationCancelled
+
+    try:
+        return separation_job.run_separation(
+            project_dir=params["project_dir"],
+            run_id=params["run_id"],
+            source_id=params["source_id"],
+            media_path=params["media_path"],
+            media_sha256=params["media_sha256"],
+            sample_rate=int(params["sample_rate"]),
+            frames=int(params["frames"]),
+            model_id=params["model_id"],
+            purpose=params["purpose"],
+            backend=params["backend"],
+            overlap=params.get("overlap"),
+            allow_test_double=bool(params.get("allow_test_double", False)),
+            progress=lambda f, m: ctx.progress(f, m),
+            cancelled=ctx.cancelled,
+        )
+    except SeparationCancelled as exc:
+        raise TaskCancelledError() from exc
+
+
 # --- test-only tasks (enabled with --enable-test-tasks) ----------------------------
 
 
@@ -300,6 +325,7 @@ TASKS: dict[str, TaskFn] = {
     "list_audio_devices": list_audio_devices,
     "verify_project": verify_project,
     "analyze_audio": analyze_audio,
+    "separate_audio": separate_audio,
     "test.steps": test_steps,
     "test.crash": test_crash,
     "test.hang": test_hang,

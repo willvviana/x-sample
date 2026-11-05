@@ -38,7 +38,10 @@ class SeparatorInfo:
     default_overlap: float
     identity: str  # hash of the weights, or "builtin:..." when there are none
     license: LicenseEvidence
-    backend: str = "cpu"
+    backend: str = "cpu"  # the backend this instance runs on
+    backends: tuple[str, ...] = ("cpu",)  # backends the model can be opened on
+    ram_bytes: int = 0  # worker RAM beyond the streaming buffers, for job budgeting
+    vram_bytes: int = 0  # dedicated GPU memory when opened on a GPU backend
     test_double: bool = False  # never offered as a product model
 
     def __post_init__(self) -> None:
@@ -50,6 +53,8 @@ class SeparatorInfo:
             raise ValueError("invalid separator geometry")
         if not 0.0 <= self.default_overlap <= MAX_OVERLAP:
             raise ValueError("default_overlap out of range")
+        if "cpu" not in self.backends or self.backend not in self.backends:
+            raise ValueError("backends must include cpu and the active backend")
 
 
 class Separator(Protocol):
@@ -159,6 +164,8 @@ def separate_stream(
         for s in info.stems:
             if y[s].shape != (info.channels, seg):
                 raise ValueError(f"stem {s} has shape {y[s].shape}")
+            if not np.isfinite(y[s]).all():
+                raise ValueError(f"stem {s} contains NaN or infinite samples")
             acc[s] += y[s].astype(np.float64) * window
         wsum += window
 

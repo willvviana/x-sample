@@ -25,11 +25,20 @@ class UnknownModel(KeyError):
     pass
 
 
+class BackendUnsupported(Exception):
+    pass
+
+
+# A factory builds the model for one backend ("cpu" or "directml"); the registry has already
+# checked that the model declares that backend.
+Factory = Callable[[str], Separator]
+
+
 class SeparatorRegistry:
     def __init__(self) -> None:
-        self._factories: dict[str, tuple[SeparatorInfo, Callable[[], Separator]]] = {}
+        self._factories: dict[str, tuple[SeparatorInfo, Factory]] = {}
 
-    def register(self, info: SeparatorInfo, factory: Callable[[], Separator]) -> None:
+    def register(self, info: SeparatorInfo, factory: Factory) -> None:
         if info.id in self._factories:
             raise ValueError(f"separator already registered: {info.id}")
         self._factories[info.id] = (info, factory)
@@ -46,8 +55,12 @@ class SeparatorRegistry:
             (i for i in infos if include_test_doubles or not i.test_double), key=lambda i: i.id
         )
 
-    def open(self, model_id: str, purpose: Purpose) -> Separator:
-        """Instantiate a model, refusing when its license evidence does not allow `purpose`."""
+    def open(self, model_id: str, purpose: Purpose, backend: str = "cpu") -> Separator:
+        """Instantiate a model, refusing when its license evidence does not allow `purpose`.
+
+        A backend being available never implies the model runs on it: only backends the model
+        declares can be requested, and the caller still verifies the run (adapters.py rules).
+        """
         entry = self._factories.get(model_id)
         if entry is None:
             raise UnknownModel(model_id)
@@ -55,4 +68,8 @@ class SeparatorRegistry:
         reasons = info.license.blockers(purpose)
         if reasons:
             raise LicenseBlocked(model_id, purpose, reasons)
-        return factory()
+        if backend not in info.backends:
+            raise BackendUnsupported(
+                f"{model_id} supports {', '.join(info.backends)}, not {backend}"
+            )
+        return factory(backend)

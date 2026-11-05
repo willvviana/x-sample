@@ -105,6 +105,24 @@ class AnalyzeParams(_Params):
     chord_model_dir: str | None = Field(None, min_length=1, max_length=400)
 
 
+class SeparateParams(_Params):
+    project_dir: str
+    # Chosen by the engine so a run's temporary folder is known before the worker starts
+    # (the engine can remove it if the worker is killed).
+    run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    source_id: str = Field(pattern=r"^src_[0-9a-f]{12}$")
+    media_path: str = Field(min_length=1, max_length=300)
+    media_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sample_rate: int = Field(ge=8000, le=192000)
+    frames: int = Field(gt=0, le=500_000_000)
+    model_id: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
+    purpose: Literal["local_edit", "research_eval", "publishing"] = "local_edit"
+    backend: Literal["cpu", "directml"] = "cpu"
+    overlap: float | None = Field(None, ge=0.0, le=0.75)
+    # Only tests set this. Test doubles are not separation and are refused otherwise.
+    allow_test_double: bool = False
+
+
 # Tagger (PANNs MobileNetV1, 10 s windows), measured on the reference machine: ~48 MiB
 # dedicated VRAM, process RSS 147 MiB (CPU) / 194 MiB (DirectML) for 10 min. With the beat
 # model the job peak did not rise (the models run in turn); the RAM margin is kept anyway.
@@ -151,6 +169,41 @@ def _analyze_ram(p: BaseModel) -> int:
         + (TAGGER_RAM if p.tagger_dir is not None else 0)
         + (CHORD_MODEL_RAM if p.chord_model_dir is not None else 0)
     )
+
+
+def _separator_info(p: BaseModel) -> Any:
+    from xsample.separation.builtin import default_registry
+    from xsample.separation.registry import UnknownModel
+
+    assert isinstance(p, SeparateParams)
+    try:
+        return default_registry().info(p.model_id)
+    except UnknownModel:
+        return None  # the worker rejects it with a clear message
+
+
+def _separate_uses_gpu(p: BaseModel) -> bool:
+    assert isinstance(p, SeparateParams)
+    return p.backend == "directml"
+
+
+def _separate_ram(p: BaseModel) -> int:
+    from xsample.separation.job import estimate_ram_bytes
+
+    info = _separator_info(p)
+    return estimate_ram_bytes(info) if info is not None else 512 * MiB
+
+
+def _separate_vram(p: BaseModel) -> int:
+    info = _separator_info(p)
+    return int(info.vram_bytes) if info is not None and _separate_uses_gpu(p) else 0
+
+
+def _separate_timeout(p: BaseModel) -> float:
+    # Generous: a CPU model may run several times slower than real time. A hung worker is
+    # still killed, and the user can cancel at any time.
+    assert isinstance(p, SeparateParams)
+    return min(4 * 3600.0, 600.0 + 12.0 * p.frames / p.sample_rate)
 
 
 def _zero(_: BaseModel) -> int:
@@ -228,6 +281,14 @@ KINDS: dict[str, JobKind] = {
         est_ram_bytes=_analyze_ram,
         public=False,
         timeout_s=lambda _: 4 * 3600.0,
+    ),
+    "separate_audio": JobKind(
+        SeparateParams,
+        _separate_uses_gpu,
+        est_vram_bytes=_separate_vram,
+        est_ram_bytes=_separate_ram,
+        public=False,
+        timeout_s=_separate_timeout,
     ),
     "test.steps": JobKind(StepsParams, lambda _: False, test_only=True),
     "test.crash": JobKind(CrashParams, lambda _: False, test_only=True),

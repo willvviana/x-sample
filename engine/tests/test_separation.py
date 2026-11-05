@@ -208,21 +208,21 @@ def test_any_model_with_any_stems_runs_through_the_same_engine() -> None:
 def test_registry_hides_test_doubles_and_refuses_unknown_ids() -> None:
     reg = SeparatorRegistry()
     mid = MidSideSeparator()
-    reg.register(mid.info, MidSideSeparator)
+    reg.register(mid.info, lambda _b: MidSideSeparator())
     fake = FourStemFake(evidence())
-    reg.register(fake.info, lambda: fake)
+    reg.register(fake.info, lambda _b: fake)
     assert [i.id for i in reg.listing()] == ["fake-4stem"]
     assert {i.id for i in reg.listing(include_test_doubles=True)} == {"fake-4stem", MID_SIDE_ID}
     with pytest.raises(UnknownModel):
         reg.open("nope", "local_edit")
     with pytest.raises(ValueError, match="already registered"):
-        reg.register(mid.info, MidSideSeparator)
+        reg.register(mid.info, lambda _b: MidSideSeparator())
 
 
 def test_unresolved_weights_need_an_owner_decision_even_for_local_use() -> None:
     reg = SeparatorRegistry()
     uncertain = FourStemFake(evidence())
-    reg.register(uncertain.info, lambda: uncertain)
+    reg.register(uncertain.info, lambda _b: uncertain)
     with pytest.raises(LicenseBlocked) as exc:
         reg.open("fake-4stem", "local_edit")
     assert "owner decision" in exc.value.reasons[0]
@@ -231,7 +231,7 @@ def test_unresolved_weights_need_an_owner_decision_even_for_local_use() -> None:
 def test_an_owner_waiver_allows_local_use_but_never_publishing() -> None:
     reg = SeparatorRegistry()
     waived = FourStemFake(evidence(waivers=("local_edit",)))
-    reg.register(waived.info, lambda: waived)
+    reg.register(waived.info, lambda _b: waived)
     assert reg.open("fake-4stem", "local_edit") is waived
     with pytest.raises(LicenseBlocked) as exc:
         reg.open("fake-4stem", "publishing")

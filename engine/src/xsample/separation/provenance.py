@@ -96,6 +96,10 @@ def publishing_blockers(chain: Iterable[StemProvenance]) -> list[str]:
     """
     reasons: list[str] = []
     for prov in chain:
+        if prov.test_double:
+            reasons.append(
+                f"{prov.stem} (model {prov.model_id}): made by a test double, not separation"
+            )
         for reason in prov.evidence().blockers("publishing"):
             reasons.append(f"{prov.stem} (model {prov.model_id}): {reason}")
     return reasons

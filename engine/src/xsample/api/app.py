@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import platform
 import threading
@@ -125,6 +126,8 @@ class EngineState:
                     "result": job.result if ok else self.devices.get("result"),
                     "error": None if ok else (job.error or str(job.state)),
                 }
+        elif job.kind == "separate_audio":
+            self._clean_failed_separation(job)
         elif job.kind in {"import_audio", "export_audio", "record_audio"}:
             self._apply_project_job(job)
         elif (
@@ -134,6 +137,16 @@ class EngineState:
             and not job.result.get("cached")
         ):
             self.probe_cache.put(job.result["record"])
+
+    @staticmethod
+    def _clean_failed_separation(job: Job) -> None:
+        """A worker that was killed (timeout, crash, forced cancel) cannot clean up itself."""
+        if job.state is JobState.SUCCEEDED:
+            return  # the staged stems are consumed by the project step
+        from xsample.separation import job as separation_job
+
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            separation_job.cleanup(Path(job.params["project_dir"]), job.params["run_id"])
 
     def detection_snapshot(self) -> dict[str, Any]:
         with self._lock:
