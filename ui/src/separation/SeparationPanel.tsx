@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import type { EngineClient, ProjectView } from "../api/client";
+import type { EngineClient, ProjectView, Stem } from "../api/client";
 import {
   backendState,
   BACKENDS,
@@ -20,6 +20,7 @@ import {
 } from "./options";
 import { isTerminal, phaseText, phaseTone, redactPaths } from "./phase";
 import { SeparationStatus } from "./SeparationStatus";
+import { StemPlacement } from "./StemPlacement";
 import { useSourceStems, type ModelsState, type PanelPrefs } from "./usePanel";
 import type { SeparationController } from "./useSeparation";
 
@@ -29,6 +30,12 @@ interface Props {
   models: ModelsState;
   prefs: PanelPrefs;
   controller: SeparationController;
+  /** The engine's rights view of the project's stems. */
+  stems: readonly Stem[];
+  /** Where stems are placed by default. */
+  playhead: number;
+  /** Called after stems were placed, so the project is read again. */
+  onPlaced: () => void;
 }
 
 /**
@@ -37,7 +44,16 @@ interface Props {
  * backend details, refusals) and decides nothing itself. It never names what a model's output
  * contains beyond the stem names the engine returns.
  */
-export function SeparationPanel({ client, project, models, prefs, controller }: Props) {
+export function SeparationPanel({
+  client,
+  project,
+  models,
+  prefs,
+  controller,
+  stems: projectStems,
+  playhead,
+  onPlaced,
+}: Props) {
   const bodyId = useId();
   const modelList = models.list?.models ?? [];
 
@@ -347,6 +363,16 @@ export function SeparationPanel({ client, project, models, prefs, controller }: 
               ))}
             </ul>
           </section>
+        )}
+        {source && (
+          <StemPlacement
+            client={client}
+            project={project}
+            source={source}
+            stems={projectStems}
+            playhead={playhead}
+            onPlaced={onPlaced}
+          />
         )}
       </div>
     </aside>

@@ -45,6 +45,11 @@ instruments, and offers "Start separation" only when the engine lists a model.
   and are re-checked against the engine's list on every render. `SeparationPanel` has
   `key={project.id}`, so a request in flight, an error and the Start guard never outlive their
   project, and a start answered after the switch is not tracked.
+  **Correction (made in S4c):** the commit that introduced S4b did not contain
+  `key={project.id}` on `SeparationPanel`; it was added in S4c (`Workspace.tsx`). The statement
+  above was therefore not true of the S4b commit itself. The other guards described here (derived
+  selections re-checked on every render, Start guard, stale answers dropped per effect) were in
+  S4b. The earlier commit is unchanged.
 
 ## 3. Tests
 

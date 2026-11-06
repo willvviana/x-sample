@@ -1050,3 +1050,54 @@ select {
     padding: 0.4rem 0.8rem;
   }
 }
+
+/* --- stem groups on the timeline (S4c) --- */
+.stem-group {
+  border-left: 3px solid var(--accent);
+}
+.group-header-row {
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.group-toggle-cell {
+  display: flex;
+  align-items: center;
+  padding: 2px 4px;
+}
+.group-toggle {
+  padding: 2px 6px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.group-head {
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  padding: 4px 8px;
+  box-sizing: border-box;
+}
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.group-title strong {
+  overflow-wrap: anywhere;
+}
+.group-overview {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+.clip.overview {
+  top: 0;
+  bottom: auto;
+  height: 100%;
+  background: transparent;
+  border: 0;
+  opacity: 0.55;
+}

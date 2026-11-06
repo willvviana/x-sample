@@ -9,6 +9,8 @@ import { SamplesPanel } from "./SamplesPanel";
 import { Timeline, type Selection } from "./Timeline";
 import { SeparationPanel } from "../separation/SeparationPanel";
 import { useSeparationModels, useSeparationPrefs } from "../separation/usePanel";
+import { deriveGroups } from "../separation/groups";
+import { useGroupCollapse, useProjectStems } from "../separation/useGroups";
 import { useSeparation } from "../separation/useSeparation";
 import { usePlayback } from "./playback";
 import { clamp, formatDuration } from "./time";
@@ -56,6 +58,10 @@ export function Workspace({ client, onUnauthorized }: Props) {
   // The panel's models and choices live here so they survive closing and opening projects.
   const separationModels = useSeparationModels(client);
   const separationPrefs = useSeparationPrefs();
+  // Stem groups are derived from the project; which are folded is a per-project browser setting.
+  const groups = useMemo(() => (project ? deriveGroups(project) : []), [project]);
+  const groupCollapse = useGroupCollapse(project?.id);
+  const projectStems = useProjectStems(client, project?.id, project?.revision);
 
   const unauthorized = [projectPoll.error, jobsPoll.error].some((e) => e?.status === 401);
   useEffect(() => {
@@ -295,6 +301,10 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 onPickClip={setClipId}
                 onTogglePlay={togglePlay}
                 grid={grid}
+                groups={groups}
+                collapsed={groupCollapse.collapsed}
+                onToggleGroup={groupCollapse.toggle}
+                stems={projectStems}
               />
               {playback.error && <p className="notice bad">Playback failed: {playback.error}</p>}
               <EditBar
@@ -367,11 +377,15 @@ export function Workspace({ client, onUnauthorized }: Props) {
         <JobStrip jobs={audioJobs} client={client} />
       </div>
       <SeparationPanel
+        key={project.id}
         client={client}
         project={project}
         models={separationModels}
         prefs={separationPrefs}
         controller={separation}
+        stems={projectStems}
+        playhead={livePlayhead}
+        onPlaced={projectPoll.refresh}
       />
     </div>
   );

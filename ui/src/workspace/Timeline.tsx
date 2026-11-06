@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import type { Clip, EngineClient, Peaks, ProjectView } from "../api/client";
+import type { Clip, EngineClient, Peaks, ProjectView, Stem } from "../api/client";
+import { displayRows, licenseNote, type StemGroup } from "../separation/groups";
 import type { BeatGrid } from "./AnalysisPanel";
 import { clamp, formatPosition } from "./time";
 
@@ -21,8 +22,15 @@ interface Props {
   onPickClip: (clipId: string | undefined) => void;
   onTogglePlay: () => void;
   grid?: BeatGrid | undefined;
+  /** Stem groups derived from the project, which of them are folded, and the engine's rights view. */
+  groups?: readonly StemGroup[];
+  collapsed?: ReadonlySet<string>;
+  onToggleGroup?: (groupId: string) => void;
+  stems?: readonly Stem[];
 }
 
+const NO_GROUPS: readonly StemGroup[] = [];
+const NONE: ReadonlySet<string> = new Set();
 const LANE_HEIGHT = 84;
 const LABEL_WIDTH = 100;
 
@@ -37,6 +45,10 @@ export function Timeline({
   onPickClip,
   onTogglePlay,
   grid,
+  groups = NO_GROUPS,
+  collapsed = NONE,
+  onToggleGroup,
+  stems = [],
 }: Props) {
   const rate = project.sample_rate;
   const frame = useRef<HTMLDivElement>(null);
@@ -108,6 +120,37 @@ export function Timeline({
     }
   };
 
+  const renderTrack = (track: ProjectView["tracks"][number]) => {
+    const clips = project.clips.filter((c) => c.track_id === track.id);
+    return (
+      <div className="timeline-row" key={track.id}>
+        <div
+          className={`lane-label${track.muted ? " muted-track" : ""}`}
+          style={{ width: LABEL_WIDTH }}
+        >
+          {track.name}
+        </div>
+        <Lane
+          width={width}
+          clips={clips}
+          trackId={track.id}
+          client={client}
+          project={project}
+          start={start}
+          scale={scale}
+          selectedClipId={selectedClipId}
+          selection={selection?.trackId === track.id ? selection : undefined}
+          toSample={toSample}
+          toX={toX}
+          onPlayhead={onPlayhead}
+          onSelect={onSelect}
+          onPickClip={onPickClip}
+          grid={grid}
+        />
+      </div>
+    );
+  };
+
   const ticks = buildTicks(start, visible, rate);
 
   return (
@@ -174,33 +217,33 @@ export function Timeline({
             ))}
           </div>
         </div>
-        {project.tracks.map((track) => {
-          const clips = project.clips.filter((c) => c.track_id === track.id);
+        {displayRows(project.tracks, groups).map((row) => {
+          if (row.kind === "track") return renderTrack(row.track);
+          const folded = collapsed.has(row.group.id);
           return (
-            <div className="timeline-row" key={track.id}>
-              <div
-                className={`lane-label${track.muted ? " muted-track" : ""}`}
-                style={{ width: LABEL_WIDTH }}
-              >
-                {track.name}
-              </div>
-              <Lane
-                width={width}
-                clips={clips}
-                trackId={track.id}
-                client={client}
+            <div
+              key={`group:${row.group.id}`}
+              className="stem-group"
+              data-testid="stem-group"
+              data-group-id={row.group.id}
+              data-collapsed={folded}
+            >
+              <GroupHeader
+                group={row.group}
+                folded={folded}
                 project={project}
+                client={client}
+                stems={stems}
+                selectedClipId={selectedClipId}
                 start={start}
                 scale={scale}
-                selectedClipId={selectedClipId}
-                selection={selection?.trackId === track.id ? selection : undefined}
-                toSample={toSample}
+                width={width}
                 toX={toX}
-                onPlayhead={onPlayhead}
-                onSelect={onSelect}
-                onPickClip={onPickClip}
-                grid={grid}
+                onToggle={() => {
+                  onToggleGroup?.(row.group.id);
+                }}
               />
+              {!folded && row.tracks.map(renderTrack)}
             </div>
           );
         })}
@@ -223,6 +266,104 @@ export function Timeline({
           setViewStart(Number(e.target.value));
         }}
       />
+    </div>
+  );
+}
+
+const OVERVIEW_HEIGHT = 28;
+
+interface HeaderProps {
+  group: StemGroup;
+  folded: boolean;
+  project: ProjectView;
+  client: EngineClient;
+  stems: readonly Stem[];
+  selectedClipId: string | undefined;
+  start: number;
+  scale: number;
+  width: number;
+  toX: (sample: number) => number;
+  onToggle: () => void;
+}
+
+/**
+ * The header of a stem group: a disclosure button, the run's label, the stem count, what the
+ * engine says about the stems' rights, and, when folded, a compact overview of their waveforms.
+ * Folding only hides lanes: tracks, clips, playback and export are not touched.
+ */
+function GroupHeader(props: HeaderProps) {
+  const { group, folded, project, client, stems, selectedClipId, start, scale, width, toX } = props;
+  const note = licenseNote(group, project, stems);
+  const clips = project.clips.filter((c) => group.clipIds.includes(c.id)).slice(0, 16);
+  const count = group.trackIds.length;
+  const hiddenSelection =
+    folded && selectedClipId !== undefined && group.clipIds.includes(selectedClipId);
+  return (
+    <div className="timeline-row group-header-row" data-testid="stem-group-header">
+      <div className="lane-label group-toggle-cell" style={{ width: LABEL_WIDTH }}>
+        <button
+          type="button"
+          className="group-toggle secondary"
+          aria-expanded={!folded}
+          aria-label={`${folded ? "Expand" : "Collapse"} stems: ${group.label}`}
+          onClick={props.onToggle}
+          // The timeline treats Space as play/pause; on this button it must only toggle.
+          onKeyDown={(event) => {
+            if (event.key === " " || event.key === "Enter") event.stopPropagation();
+          }}
+          data-testid="stem-group-toggle"
+        >
+          {folded ? "\u25B8" : "\u25BE"} Stems
+        </button>
+      </div>
+      <div className="group-head" style={{ height: folded ? 34 + OVERVIEW_HEIGHT : 34 }}>
+        <div className="group-title">
+          <strong data-testid="stem-group-label">{group.label}</strong>
+          <span className="muted small" data-testid="stem-group-count">
+            {count} {count === 1 ? "stem" : "stems"}
+          </span>
+          {note.testDouble && <span className="badge warn">test double</span>}
+          {note.localOnly && (
+            <span
+              className="badge info"
+              title={note.reasons.join(" ")}
+              data-testid="stem-group-local-only"
+            >
+              local use only
+            </span>
+          )}
+          <span className="muted small" data-testid="stem-group-help">
+            Edits apply to one stem at a time.
+          </span>
+          {hiddenSelection && (
+            <span className="muted small">A stem in this group is selected.</span>
+          )}
+        </div>
+        {folded && (
+          <div
+            className="group-overview"
+            style={{ height: OVERVIEW_HEIGHT }}
+            aria-hidden="true"
+            data-testid="stem-group-overview"
+          >
+            {clips.map((clip) => (
+              <ClipWave
+                key={clip.id}
+                clip={clip}
+                client={client}
+                project={project}
+                x0={toX(clip.timeline_start)}
+                x1={toX(clip.timeline_start + clip.duration)}
+                start={start}
+                scale={scale}
+                width={width}
+                selected={false}
+                compact
+              />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -398,9 +539,22 @@ interface WaveProps {
   scale: number;
   width: number;
   selected: boolean;
+  /** A small overlay in a folded group header instead of a lane clip. */
+  compact?: boolean;
 }
 
-function ClipWave({ clip, client, project, x0, x1, start, scale, width, selected }: WaveProps) {
+function ClipWave({
+  clip,
+  client,
+  project,
+  x0,
+  x1,
+  start,
+  scale,
+  width,
+  selected,
+  compact = false,
+}: WaveProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<{ key: string; data: Peaks }>();
   const [failure, setFailure] = useState<string>();
@@ -467,16 +621,16 @@ function ClipWave({ clip, client, project, x0, x1, start, scale, width, selected
   if (columns < 1) return null;
   return (
     <div
-      className={`clip${selected ? " selected" : ""}`}
+      className={`clip${selected ? " selected" : ""}${compact ? " overview" : ""}`}
       style={{ left: x0, width: Math.max(1, x1 - x0) }}
-      data-testid="clip"
+      data-testid={compact ? "overview-clip" : "clip"}
       data-clip-id={clip.id}
       title={failure}
     >
       <canvas
         ref={canvas}
         width={columns}
-        height={LANE_HEIGHT - 8}
+        height={compact ? OVERVIEW_HEIGHT - 4 : LANE_HEIGHT - 8}
         style={{ position: "absolute", left: visLeft - x0, top: 4, width: columns }}
         aria-hidden="true"
       />
