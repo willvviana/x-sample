@@ -7,6 +7,8 @@ import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
 import { Timeline, type Selection } from "./Timeline";
+import { SeparationStatus } from "../separation/SeparationStatus";
+import { useSeparation } from "../separation/useSeparation";
 import { usePlayback } from "./playback";
 import { clamp, formatDuration } from "./time";
 
@@ -48,6 +50,8 @@ export function Workspace({ client, onUnauthorized }: Props) {
 
   const project = projectPoll.data ?? undefined;
   const jobs = useMemo(() => jobsPoll.data ?? [], [jobsPoll.data]);
+  // Follows a separation of the open project to its real end (promotion included).
+  const separation = useSeparation(client, project?.id, jobs, projectPoll.refresh);
 
   const unauthorized = [projectPoll.error, jobsPoll.error].some((e) => e?.status === 401);
   useEffect(() => {
@@ -204,6 +208,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
             Close project
           </button>
         </div>
+        <SeparationStatus controller={separation} />
       </section>
 
       {project.issues.length > 0 && (

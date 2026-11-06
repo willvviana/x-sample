@@ -248,3 +248,23 @@ test("the project chooser never appears while the project state is still loading
   await expect(page.getByTestId("workspace-loading")).toHaveCount(0);
   await expect(page.getByTestId("project-start")).toHaveCount(0);
 });
+
+// The default application and the default E2E engine never expose development test separators.
+test("the default engine hides the test separators", async ({ page }) => {
+  await open(page);
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+  const list = (await (await page.request.get("/api/separation/models", { headers })).json()) as {
+    test_models_enabled: boolean;
+    models: unknown[];
+  };
+  expect(list).toEqual({ test_models_enabled: false, models: [] });
+  const hidden = await page.request.post("/api/project/sources/src_0123456789ab/separate", {
+    headers,
+    data: { model_id: "test-mid-side", purpose: "local_edit" },
+  });
+  expect([404, 409]).toContain(hidden.status()); // 409 when no project is open, never a job
+  const jobs = (await (await page.request.get("/api/jobs", { headers })).json()) as {
+    kind: string;
+  }[];
+  expect(jobs.filter((j) => j.kind === "separate_audio")).toEqual([]);
+});

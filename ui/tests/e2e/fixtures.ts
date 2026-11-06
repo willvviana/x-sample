@@ -9,11 +9,13 @@ export const ORIGIN = `http://127.0.0.1:${E2E_PORT}`;
 // Every page is network-isolated: only the local engine may be contacted, and any
 // console error (including CSP violations) fails the test.
 export const test = base.extend<{ blocked: string[]; consoleErrors: string[] }>({
-  blocked: async ({ context }, use) => {
+  blocked: async ({ context, baseURL }, use) => {
     const blocked: string[] = [];
+    // The engine of the current project (the default one, or the separation test engine).
+    const allowed = baseURL ? new URL(baseURL).origin : ORIGIN;
     await context.route("**/*", async (route) => {
       const url = new URL(route.request().url());
-      if (url.origin === ORIGIN) {
+      if (url.origin === allowed) {
         await route.continue();
       } else {
         blocked.push(url.href);

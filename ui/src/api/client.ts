@@ -20,6 +20,14 @@ export type AnalysisCorrections = components["schemas"]["AnalysisCorrections"];
 export type EffectiveAnalysis = components["schemas"]["EffectiveAnalysis"];
 export type ChordOut = components["schemas"]["ChordOut"];
 export type TagOut = components["schemas"]["TagOut"];
+export type SeparationModelList = components["schemas"]["SeparationModelList"];
+export type SeparationModel = components["schemas"]["SeparationModelOut"];
+export type SeparationJob = components["schemas"]["SeparationJobOut"];
+export type SeparateRequest = components["schemas"]["SeparateRequest"];
+export type StemList = components["schemas"]["StemList"];
+export type Stem = components["schemas"]["StemOut"];
+export type PlacementItem = components["schemas"]["PlacementItem"];
+export type PlacementResult = components["schemas"]["PlacementResult"];
 
 // Same origin when the engine serves the built UI; the engine port during `vite` dev.
 const ENGINE_URL: string =
@@ -268,6 +276,30 @@ export class EngineClient {
     });
   }
 
+  // --- source separation (ADR-0021) and placement (ADR-0022) ---
+  separationModels(): Promise<SeparationModelList> {
+    return this.request("/api/separation/models");
+  }
+  startSeparation(sourceId: string, body: SeparateRequest): Promise<SeparationJob> {
+    return this.post(`/api/project/sources/${encodeURIComponent(sourceId)}/separate`, body);
+  }
+  separationJob(jobId: string): Promise<SeparationJob> {
+    return this.request(`/api/separation/jobs/${encodeURIComponent(jobId)}`);
+  }
+  stems(options: { sourceId?: string; verify?: boolean } = {}): Promise<StemList> {
+    const q = new URLSearchParams();
+    if (options.sourceId) q.set("source_id", options.sourceId);
+    if (options.verify) q.set("verify", "true");
+    const query = q.toString();
+    return this.request(`/api/project/stems${query ? `?${query}` : ""}`);
+  }
+  removeStem(stemId: string): Promise<ProjectView> {
+    return this.del(`/api/project/stems/${encodeURIComponent(stemId)}`);
+  }
+  placeSources(items: PlacementItem[], at = 0): Promise<PlacementResult> {
+    return this.post("/api/project/placements", { at, items });
+  }
+
   jobs(): Promise<Job[]> {
     return this.request("/api/jobs");
   }
@@ -276,6 +308,7 @@ export class EngineClient {
     return this.request("/api/jobs", { method: "POST", body: JSON.stringify({ kind, params }) });
   }
 
+  /** Cancels any job, a separation included (the engine keeps one cancel route). */
   cancelJob(id: string): Promise<Job> {
     return this.request(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
   }

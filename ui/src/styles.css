@@ -856,3 +856,37 @@ select {
 .analysis-box label {
   display: inline-grid;
 }
+
+/* --- separation status (S4a): one compact area under the project bar --- */
+.separation-status {
+  flex-basis: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--info-bg);
+}
+.separation-status.tone-ok {
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+}
+.separation-status.tone-warn {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+.separation-status.tone-bad {
+  background: var(--bad-bg);
+  color: var(--bad-fg);
+}
+.separation-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.separation-line .spacer {
+  flex: 1;
+}
+.separation-status p {
+  margin: 0;
+}
