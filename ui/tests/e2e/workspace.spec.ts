@@ -268,3 +268,16 @@ test("the default engine hides the test separators", async ({ page }) => {
   }[];
   expect(jobs.filter((j) => j.kind === "separate_audio")).toEqual([]);
 });
+
+test("the default engine's separation panel offers nothing to start", async ({ page }) => {
+  await createProject(page, `NoSep ${String(Date.now())}`);
+  const panel = page.getByTestId("separation-panel");
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId("separation-no-models")).toHaveText(
+    "No separation model is installed.",
+  );
+  await expect(page.getByTestId("separation-start")).toHaveCount(0);
+  await expect(page.getByTestId("separation-model-select")).toHaveCount(0);
+  // Nothing about test doubles is offered or named when the engine does not list one.
+  await expect(panel).not.toContainText(/test double|test-mid-side|test-slow/i);
+});

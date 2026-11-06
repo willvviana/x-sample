@@ -7,7 +7,8 @@ import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
 import { Timeline, type Selection } from "./Timeline";
-import { SeparationStatus } from "../separation/SeparationStatus";
+import { SeparationPanel } from "../separation/SeparationPanel";
+import { useSeparationModels, useSeparationPrefs } from "../separation/usePanel";
 import { useSeparation } from "../separation/useSeparation";
 import { usePlayback } from "./playback";
 import { clamp, formatDuration } from "./time";
@@ -52,6 +53,9 @@ export function Workspace({ client, onUnauthorized }: Props) {
   const jobs = useMemo(() => jobsPoll.data ?? [], [jobsPoll.data]);
   // Follows a separation of the open project to its real end (promotion included).
   const separation = useSeparation(client, project?.id, jobs, projectPoll.refresh);
+  // The panel's models and choices live here so they survive closing and opening projects.
+  const separationModels = useSeparationModels(client);
+  const separationPrefs = useSeparationPrefs();
 
   const unauthorized = [projectPoll.error, jobsPoll.error].some((e) => e?.status === 401);
   useEffect(() => {
@@ -175,190 +179,200 @@ export function Workspace({ client, onUnauthorized }: Props) {
   }
 
   return (
-    <div className="workspace" data-testid="workspace">
-      <section className="panel full project-bar" aria-label="Project">
-        <div>
-          <h2 data-testid="project-name">{project.name}</h2>
-          <p className="muted small">
-            {project.sample_rate} Hz · {formatDuration(total, rate)} · {project.tracks.length}{" "}
-            track(s) · revision {project.revision}
-          </p>
-        </div>
-        <div className="row">
-          <button type="button" onClick={() => void apply(() => client.saveProject())}>
-            Save
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => void apply(() => client.verifyProject())}
-          >
-            Verify files
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() => {
-              playback.stop();
-              void apply(() => client.closeProject());
-            }}
-            data-testid="close-project"
-          >
-            Close project
-          </button>
-        </div>
-        <SeparationStatus controller={separation} />
-      </section>
-
-      {project.issues.length > 0 && (
-        <div className="notice warn full" role="alert" data-testid="project-issues">
-          {project.issues.map((issue) => (
-            <p key={issue}>{issue}</p>
-          ))}
-          {project.sources
-            .filter((s) => s.status === "needs_rebuild")
-            .map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                className="secondary"
-                onClick={() => void apply(() => client.rebuildSource(s.id))}
-              >
-                Rebuild {s.original_name}
-              </button>
-            ))}
-        </div>
-      )}
-
-      {error && (
-        <div className="notice bad full" role="alert" data-testid="workspace-error">
-          {error}
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setError(undefined);
-            }}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      <section className="panel full" aria-labelledby="tl-title">
-        <div className="panel-head">
-          <h2 id="tl-title">Timeline</h2>
+    <div className="workspace-shell">
+      <div className="workspace" data-testid="workspace">
+        <section className="panel full project-bar" aria-label="Project">
+          <div>
+            <h2 data-testid="project-name">{project.name}</h2>
+            <p className="muted small">
+              {project.sample_rate} Hz · {formatDuration(total, rate)} · {project.tracks.length}{" "}
+              track(s) · revision {project.revision}
+            </p>
+          </div>
           <div className="row">
-            <button
-              type="button"
-              onClick={togglePlay}
-              disabled={total === 0}
-              data-testid="play"
-              aria-pressed={playback.playing}
-            >
-              {playback.playing ? "Pause" : "Play"}
+            <button type="button" onClick={() => void apply(() => client.saveProject())}>
+              Save
             </button>
             <button
               type="button"
               className="secondary"
+              onClick={() => void apply(() => client.verifyProject())}
+            >
+              Verify files
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
               onClick={() => {
                 playback.stop();
-                setPlayhead(0);
+                void apply(() => client.closeProject());
               }}
+              data-testid="close-project"
             >
-              To start
+              Close project
             </button>
           </div>
-        </div>
-        {total === 0 ? (
-          <p className="muted" data-testid="empty-timeline">
-            This project has no audio yet. Import a file or record below.
-          </p>
-        ) : (
-          <>
-            <Timeline
-              client={client}
-              project={project}
-              playhead={livePlayhead}
-              selection={selection}
-              selectedClipId={activeClip?.id}
-              onPlayhead={(s) => {
-                if (playback.playing) playback.stop();
-                setPlayhead(s);
-              }}
-              onSelect={setSelection}
-              onPickClip={setClipId}
-              onTogglePlay={togglePlay}
-              grid={grid}
-            />
-            {playback.error && <p className="notice bad">Playback failed: {playback.error}</p>}
-            <EditBar
-              disabled={busy}
-              hasSelection={selection !== undefined}
-              clipSelected={activeClip !== undefined}
-              onTrim={() => {
-                if (activeClip && selection) {
-                  void apply(() => client.trimClip(activeClip.id, selection.start, selection.end));
-                  setSelection(undefined);
-                }
-              }}
-              onSlice={(name) => {
-                if (activeClip && selection) {
-                  void apply(() =>
-                    client.sliceClip(activeClip.id, selection.start, selection.end, name),
-                  );
-                }
-              }}
-              onReset={() => {
-                if (activeClip) void apply(() => client.resetTrim(activeClip.id));
-              }}
-              onDelete={() => {
-                if (activeClip) void apply(() => client.deleteClip(activeClip.id));
-              }}
-              onExport={() => {
-                if (selection) {
-                  void apply(() =>
-                    client.exportAudio({
-                      kind: "selection",
-                      start: selection.start,
-                      end: selection.end,
-                      name: `${project.name} selection`,
-                    }),
-                  );
-                }
-              }}
-            />
-          </>
+        </section>
+
+        {project.issues.length > 0 && (
+          <div className="notice warn full" role="alert" data-testid="project-issues">
+            {project.issues.map((issue) => (
+              <p key={issue}>{issue}</p>
+            ))}
+            {project.sources
+              .filter((s) => s.status === "needs_rebuild")
+              .map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className="secondary"
+                  onClick={() => void apply(() => client.rebuildSource(s.id))}
+                >
+                  Rebuild {s.original_name}
+                </button>
+              ))}
+          </div>
         )}
-      </section>
 
-      <AnalysisPanel
+        {error && (
+          <div className="notice bad full" role="alert" data-testid="workspace-error">
+            {error}
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setError(undefined);
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <section className="panel full" aria-labelledby="tl-title">
+          <div className="panel-head">
+            <h2 id="tl-title">Timeline</h2>
+            <div className="row">
+              <button
+                type="button"
+                onClick={togglePlay}
+                disabled={total === 0}
+                data-testid="play"
+                aria-pressed={playback.playing}
+              >
+                {playback.playing ? "Pause" : "Play"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  playback.stop();
+                  setPlayhead(0);
+                }}
+              >
+                To start
+              </button>
+            </div>
+          </div>
+          {total === 0 ? (
+            <p className="muted" data-testid="empty-timeline">
+              This project has no audio yet. Import a file or record below.
+            </p>
+          ) : (
+            <>
+              <Timeline
+                client={client}
+                project={project}
+                playhead={livePlayhead}
+                selection={selection}
+                selectedClipId={activeClip?.id}
+                onPlayhead={(s) => {
+                  if (playback.playing) playback.stop();
+                  setPlayhead(s);
+                }}
+                onSelect={setSelection}
+                onPickClip={setClipId}
+                onTogglePlay={togglePlay}
+                grid={grid}
+              />
+              {playback.error && <p className="notice bad">Playback failed: {playback.error}</p>}
+              <EditBar
+                disabled={busy}
+                hasSelection={selection !== undefined}
+                clipSelected={activeClip !== undefined}
+                onTrim={() => {
+                  if (activeClip && selection) {
+                    void apply(() =>
+                      client.trimClip(activeClip.id, selection.start, selection.end),
+                    );
+                    setSelection(undefined);
+                  }
+                }}
+                onSlice={(name) => {
+                  if (activeClip && selection) {
+                    void apply(() =>
+                      client.sliceClip(activeClip.id, selection.start, selection.end, name),
+                    );
+                  }
+                }}
+                onReset={() => {
+                  if (activeClip) void apply(() => client.resetTrim(activeClip.id));
+                }}
+                onDelete={() => {
+                  if (activeClip) void apply(() => client.deleteClip(activeClip.id));
+                }}
+                onExport={() => {
+                  if (selection) {
+                    void apply(() =>
+                      client.exportAudio({
+                        kind: "selection",
+                        start: selection.start,
+                        end: selection.end,
+                        name: `${project.name} selection`,
+                      }),
+                    );
+                  }
+                }}
+              />
+            </>
+          )}
+        </section>
+
+        <AnalysisPanel
+          client={client}
+          project={project}
+          preferredSourceId={activeClip?.source_id}
+          onGrid={setGrid}
+          onError={report}
+        />
+
+        <TrackList client={client} project={project} apply={apply} />
+
+        <SamplesPanel
+          client={client}
+          project={project}
+          playhead={playhead}
+          onPreview={previewSample}
+          onChanged={() => {
+            projectPoll.refresh();
+            jobsPoll.refresh();
+          }}
+          onError={report}
+        />
+
+        <ImportPanel client={client} disabled={false} apply={apply} />
+        <Recorder client={client} jobs={jobs} onError={report} />
+
+        <JobStrip jobs={audioJobs} client={client} />
+      </div>
+      <SeparationPanel
         client={client}
         project={project}
-        preferredSourceId={activeClip?.source_id}
-        onGrid={setGrid}
-        onError={report}
+        models={separationModels}
+        prefs={separationPrefs}
+        controller={separation}
       />
-
-      <TrackList client={client} project={project} apply={apply} />
-
-      <SamplesPanel
-        client={client}
-        project={project}
-        playhead={playhead}
-        onPreview={previewSample}
-        onChanged={() => {
-          projectPoll.refresh();
-          jobsPoll.refresh();
-        }}
-        onError={report}
-      />
-
-      <ImportPanel client={client} disabled={false} apply={apply} />
-      <Recorder client={client} jobs={jobs} onError={report} />
-
-      <JobStrip jobs={audioJobs} client={client} />
     </div>
   );
 }

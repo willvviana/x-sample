@@ -22,13 +22,13 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: /separation\.spec\.ts/,
+      testIgnore: /separation(-panel)?\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${String(E2E_PORT)}` },
     },
     {
       // Engine started with --enable-test-separators; only separation tests run against it.
       name: "separation",
-      testMatch: /separation\.spec\.ts/,
+      testMatch: /separation(-panel)?\.spec\.ts/,
       use: {
         ...devices["Desktop Chrome"],
         baseURL: `http://127.0.0.1:${String(SEPARATION_PORT)}`,
