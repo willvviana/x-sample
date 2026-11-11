@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4e** (`d78bcb9`; record `1604032`). In progress: **S4f** (gate passed, committing).
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4e** (`d78bcb9`; record `1604032`). Last pushed milestone: **S4f** (`28adbf8`). Next: **S4g**.
 - `main` and tags untouched (only `v0.1.0` exists).
 
 ## Milestones
@@ -15,7 +15,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4a-S4c | e51cd08, fccf582 and earlier | Separation job following, panel, grouped stem tracks, atomic placement |
 | S4d | 541084c | Placeholders for unusable stems, bounded waveform loading, playback blocked on unusable audio |
 | S4e | d78bcb9 | Cancellable preview preparation; verification that stem groups play as the engine's sample-exact mix |
-| S4f | pending | Mute/solo/gain controls, ordered change queue, preview clipping report (`docs/SEPARATION_S4F_PLAN.md`) |
+| S4f | 28adbf8 | Mute/solo/gain controls, ordered change queue, preview clipping report (`docs/SEPARATION_S4F_PLAN.md`) |
 
 ## S4e (as built, pushed)
 
