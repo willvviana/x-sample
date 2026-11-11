@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4g** (`0aa3875`). Next: **S4h**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4h** (`4ca9d13`). Next: **S4k engine**.
 - `main` and tags untouched (only `v0.1.0` exists).
 
 ## Milestones
@@ -17,6 +17,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4e | d78bcb9 | Cancellable preview preparation; verification that stem groups play as the engine's sample-exact mix |
 | S4f | 28adbf8 | Mute/solo/gain controls, ordered change queue, preview clipping report (`docs/SEPARATION_S4F_PLAN.md`) |
 | S4g | 0aa3875 | Provenance and license badges + details drawer per stem (`docs/SEPARATION_S4G_PLAN.md`) |
+| S4h | 4ca9d13 | Stem Remove (refused with usage while in use, manifest only) and Verify (`docs/SEPARATION_S4H_PLAN.md`) |
 
 ## S4e (as built, pushed)
 
@@ -52,4 +53,4 @@ Mute wins over solo (engine rule, documented, not changed). Engine render 16 tra
 
 ## Next action
 
-S4h (stem management) per `docs/SEPARATION_S4_PLAN.md`.
+S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
