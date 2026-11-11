@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
-import type { Clip, EngineClient, Peaks, ProjectView, Stem } from "../api/client";
+import type { Clip, EngineClient, ProjectView, Stem } from "../api/client";
 import { displayRows, licenseNote, type StemGroup } from "../separation/groups";
 import type { BeatGrid } from "./AnalysisPanel";
+import { describe, healthMap, stateLabel, type Health } from "./health";
 import { clamp, formatPosition } from "./time";
+import { usePeaks } from "./usePeaks";
 
 export interface Selection {
   trackId: string;
@@ -51,6 +53,7 @@ export function Timeline({
   stems = [],
 }: Props) {
   const rate = project.sample_rate;
+  const health = useMemo(() => healthMap(project, stems), [project, stems]);
   const frame = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const total = Math.max(project.length_samples, rate);
@@ -136,6 +139,7 @@ export function Timeline({
           trackId={track.id}
           client={client}
           project={project}
+          health={health}
           start={start}
           scale={scale}
           selectedClipId={selectedClipId}
@@ -234,6 +238,7 @@ export function Timeline({
                 project={project}
                 client={client}
                 stems={stems}
+                health={health}
                 selectedClipId={selectedClipId}
                 start={start}
                 scale={scale}
@@ -278,6 +283,7 @@ interface HeaderProps {
   project: ProjectView;
   client: EngineClient;
   stems: readonly Stem[];
+  health: ReadonlyMap<string, Health>;
   selectedClipId: string | undefined;
   start: number;
   scale: number;
@@ -292,10 +298,23 @@ interface HeaderProps {
  * Folding only hides lanes: tracks, clips, playback and export are not touched.
  */
 function GroupHeader(props: HeaderProps) {
-  const { group, folded, project, client, stems, selectedClipId, start, scale, width, toX } = props;
+  const {
+    group,
+    folded,
+    project,
+    client,
+    stems,
+    health,
+    selectedClipId,
+    start,
+    scale,
+    width,
+    toX,
+  } = props;
   const note = licenseNote(group, project, stems);
   const clips = project.clips.filter((c) => group.clipIds.includes(c.id)).slice(0, 16);
   const count = group.trackIds.length;
+  const problems = problemStems(group, project, health);
   const hiddenSelection =
     folded && selectedClipId !== undefined && group.clipIds.includes(selectedClipId);
   return (
@@ -332,6 +351,12 @@ function GroupHeader(props: HeaderProps) {
               local use only
             </span>
           )}
+          {problems.length > 0 && (
+            <span className="badge bad" data-testid="stem-group-problems">
+              {problems.length} of {count} {count === 1 ? "stem has" : "stems have"} a problem:{" "}
+              {problems.map((p) => `${p.name}: ${describe(p.health)}`).join("; ")}
+            </span>
+          )}
           <span className="muted small" data-testid="stem-group-help">
             Edits apply to one stem at a time.
           </span>
@@ -352,6 +377,7 @@ function GroupHeader(props: HeaderProps) {
                 clip={clip}
                 client={client}
                 project={project}
+                health={health.get(clip.source_id)}
                 x0={toX(clip.timeline_start)}
                 x1={toX(clip.timeline_start + clip.duration)}
                 start={start}
@@ -384,6 +410,7 @@ interface LaneProps {
   trackId: string;
   client: EngineClient;
   project: ProjectView;
+  health: ReadonlyMap<string, Health>;
   start: number;
   scale: number;
   selectedClipId: string | undefined;
@@ -402,6 +429,7 @@ function Lane({
   trackId,
   client,
   project,
+  health,
   start,
   scale,
   selectedClipId,
@@ -470,6 +498,7 @@ function Lane({
           clip={clip}
           client={client}
           project={project}
+          health={health.get(clip.source_id)}
           x0={toX(clip.timeline_start)}
           x1={toX(clip.timeline_start + clip.duration)}
           start={start}
@@ -533,6 +562,8 @@ interface WaveProps {
   clip: Clip;
   client: EngineClient;
   project: ProjectView;
+  /** What the engine says about this clip's audio; a problem draws a placeholder, not a waveform. */
+  health: Health | undefined;
   x0: number;
   x1: number;
   start: number;
@@ -543,10 +574,30 @@ interface WaveProps {
   compact?: boolean;
 }
 
+/** The stems of a group that the engine reports as unusable, once per source. */
+function problemStems(
+  group: StemGroup,
+  project: ProjectView,
+  health: ReadonlyMap<string, Health>,
+): { id: string; name: string; health: Health }[] {
+  const ids = new Set(
+    project.clips.filter((c) => group.clipIds.includes(c.id)).map((c) => c.source_id),
+  );
+  const out: { id: string; name: string; health: Health }[] = [];
+  for (const source of project.sources) {
+    const h = health.get(source.id);
+    if (ids.has(source.id) && h && h.state !== "ok") {
+      out.push({ id: source.id, name: source.original_name, health: h });
+    }
+  }
+  return out;
+}
+
 function ClipWave({
   clip,
   client,
   project,
+  health,
   x0,
   x1,
   start,
@@ -556,8 +607,7 @@ function ClipWave({
   compact = false,
 }: WaveProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [peaks, setPeaks] = useState<{ key: string; data: Peaks }>();
-  const [failure, setFailure] = useState<string>();
+  const unusable = health !== undefined && health.state !== "ok";
 
   // Only the visible part of the clip is requested, one min/max pair per pixel column.
   const visLeft = Math.max(0, Math.floor(x0));
@@ -570,48 +620,42 @@ function ClipWave({
   );
   const srcStart = clip.source_in + (tStart - clip.timeline_start);
   const srcEnd = clip.source_in + (tEnd - clip.timeline_start);
-  const key = `${clip.source_id}:${String(srcStart)}:${String(srcEnd)}:${String(columns)}:${String(project.revision)}`;
 
-  useEffect(() => {
-    if (columns < 1 || tEnd <= tStart) return;
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      client
-        .peaks(clip.source_id, srcStart, srcEnd, Math.min(columns, 8192))
-        .then((data) => {
-          if (!cancelled) {
-            setPeaks({ key, data });
-            setFailure(undefined);
-          }
-        })
-        .catch((err: unknown) => {
-          if (!cancelled) setFailure(err instanceof Error ? err.message : "Waveform unavailable");
-        });
-    }, 80);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [client, clip.source_id, srcStart, srcEnd, columns, key, tStart, tEnd]);
+  // Audio the engine already calls missing, damaged or rebuild-needed is not asked for.
+  const loaded = usePeaks({
+    client,
+    projectId: project.id,
+    revision: project.revision,
+    sourceId: clip.source_id,
+    start: srcStart,
+    end: srcEnd,
+    columns,
+    enabled: !unusable,
+  });
+  // Peaks fetched while the audio was fine are not drawn once the engine calls it unusable.
+  const peaks = unusable ? undefined : loaded.peaks;
+  const failure = unusable ? undefined : loaded.failure;
+  const key = loaded.key;
 
   useEffect(() => {
     const el = canvas.current;
-    if (!el || peaks?.key !== key) return;
+    if (!el) return;
     const ctx = el.getContext("2d");
     if (!ctx) return;
-    const { data } = peaks;
-    const css = getComputedStyle(el);
+    // Whatever was drawn for another range, clip or project is wiped first.
     ctx.clearRect(0, 0, el.width, el.height);
+    if (!peaks) return;
+    const css = getComputedStyle(el);
     ctx.fillStyle = css.getPropertyValue("--wave").trim() || "#5b4bdb";
-    const channels = data.channels;
+    const channels = peaks.channels;
     const bandHeight = el.height / channels;
     for (let ch = 0; ch < channels; ch++) {
-      const mins = data.min[ch] ?? [];
-      const maxs = data.max[ch] ?? [];
+      const mins = peaks.min[ch] ?? [];
+      const maxs = peaks.max[ch] ?? [];
       const mid = bandHeight * ch + bandHeight / 2;
       for (let x = 0; x < mins.length; x++) {
-        const lo = ((mins[x] ?? 0) / data.scale) * (bandHeight / 2);
-        const hi = ((maxs[x] ?? 0) / data.scale) * (bandHeight / 2);
+        const lo = ((mins[x] ?? 0) / peaks.scale) * (bandHeight / 2);
+        const hi = ((maxs[x] ?? 0) / peaks.scale) * (bandHeight / 2);
         const top = mid - hi;
         ctx.fillRect(x, top, 1, Math.max(1, mid - lo - top));
       }
@@ -619,13 +663,18 @@ function ClipWave({
   }, [peaks, key]);
 
   if (columns < 1) return null;
+  const detail = unusable ? describe(health) : failure ? "Waveform unavailable" : undefined;
+  const state = unusable ? health.state : failure ? "unavailable" : "ok";
+  const name = project.sources.find((s) => s.id === clip.source_id)?.original_name ?? "audio";
   return (
     <div
-      className={`clip${selected ? " selected" : ""}${compact ? " overview" : ""}`}
+      className={`clip${selected ? " selected" : ""}${compact ? " overview" : ""}${detail ? " problem" : ""}`}
       style={{ left: x0, width: Math.max(1, x1 - x0) }}
       data-testid={compact ? "overview-clip" : "clip"}
       data-clip-id={clip.id}
-      title={failure}
+      data-health={state}
+      title={detail ? `${name}: ${failure ?? detail}` : undefined}
+      {...(detail ? { role: "img", "aria-label": `${name}: ${failure ?? detail}` } : {})}
     >
       <canvas
         ref={canvas}
@@ -634,7 +683,11 @@ function ClipWave({
         style={{ position: "absolute", left: visLeft - x0, top: 4, width: columns }}
         aria-hidden="true"
       />
-      {failure && <span className="clip-error">Waveform unavailable</span>}
+      {detail && (
+        <span className="clip-problem" data-testid="clip-problem">
+          {compact && health && health.state !== "ok" ? stateLabel(health.state) : detail}
+        </span>
+      )}
     </div>
   );
 }

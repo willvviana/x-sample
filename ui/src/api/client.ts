@@ -59,6 +59,8 @@ export class EngineClient {
         cache: "no-store",
       });
     } catch {
+      // A request the caller cancelled is not an engine failure.
+      if (init.signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
       throw new ApiError(0, "Engine unreachable");
     }
     if (!response.ok) {
@@ -194,7 +196,13 @@ export class EngineClient {
     );
     return (await response.json()) as Job;
   }
-  peaks(sourceId: string, start: number, end: number, columns: number): Promise<Peaks> {
+  peaks(
+    sourceId: string,
+    start: number,
+    end: number,
+    columns: number,
+    signal?: AbortSignal,
+  ): Promise<Peaks> {
     const q = new URLSearchParams({
       start: String(start),
       end: String(end),
@@ -202,6 +210,7 @@ export class EngineClient {
     });
     return this.request(
       `/api/project/sources/${encodeURIComponent(sourceId)}/peaks?${q.toString()}`,
+      signal ? { signal } : {},
     );
   }
   async renderMix(start: number, end: number): Promise<ArrayBuffer> {

@@ -6,12 +6,15 @@ import { loadCollapsed, saveCollapsed } from "./groups";
 interface Answer {
   projectId: string;
   revision: number;
+  /** Order in which the reads were started; the later read of one revision wins. */
+  seq: number;
   stems: Stem[];
 }
 
 /**
  * Every stem of the open project with the engine's licensing view, for the group headers.
- * Re-read whenever the project's revision changes. Requests can overlap and finish in any order,
+ * Re-read whenever the project's revision changes, or `condition` does (the integrity of the
+ * files can change without a new revision; callers pass a summary of the sources' status). Requests can overlap and finish in any order,
  * so an answer is applied only if its project is still the open one and no answer for a newer
  * revision of it was applied already. While a newer read is in flight the previous answer for the
  * same project stays (the licensing evidence of a stem never changes), so the badges do not blink;
@@ -21,8 +24,10 @@ export function useProjectStems(
   client: EngineClient,
   projectId: string | undefined,
   revision: number | undefined,
+  condition = "",
 ): readonly Stem[] {
   const [answer, setAnswer] = useState<Answer>();
+  const started = useRef(0);
   const open = useRef(projectId);
   useEffect(() => {
     open.current = projectId;
@@ -30,13 +35,17 @@ export function useProjectStems(
 
   useEffect(() => {
     if (projectId === undefined || revision === undefined) return;
+    started.current += 1;
+    const seq = started.current;
     const apply = (stems: Stem[] | undefined) => {
       setAnswer((prev) => {
         if (open.current !== projectId) return prev;
         const same = prev?.projectId === projectId;
-        if (same && prev.revision > revision) return prev;
-        if (stems === undefined) return same ? prev : { projectId, revision, stems: [] };
-        return { projectId, revision, stems };
+        if (same && (prev.revision > revision || (prev.revision === revision && prev.seq > seq))) {
+          return prev;
+        }
+        if (stems === undefined) return same ? prev : { projectId, revision, seq, stems: [] };
+        return { projectId, revision, seq, stems };
       });
     };
     client
@@ -47,7 +56,7 @@ export function useProjectStems(
       .catch(() => {
         apply(undefined);
       });
-  }, [client, projectId, revision]);
+  }, [client, projectId, revision, condition]);
 
   return answer && answer.projectId === projectId ? answer.stems : [];
 }

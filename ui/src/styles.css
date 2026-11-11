@@ -579,11 +579,26 @@ select {
 .clip canvas {
   position: absolute;
 }
-.clip-error {
+.clip.problem {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--bad-bg),
+    var(--bad-bg) 6px,
+    transparent 6px,
+    transparent 12px
+  );
+  border-color: var(--bad-fg);
+  opacity: 1;
+}
+.clip-problem {
   position: absolute;
   inset: 4px;
   font-size: 0.75rem;
+  font-weight: 600;
   color: var(--bad-fg);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .selection {
   position: absolute;

@@ -12,6 +12,9 @@ import { useSeparationModels, useSeparationPrefs } from "../separation/usePanel"
 import { deriveGroups } from "../separation/groups";
 import { useGroupCollapse, useProjectStems } from "../separation/useGroups";
 import { useSeparation } from "../separation/useSeparation";
+import { redactPaths } from "../separation/phase";
+import { assessPlayback, describe, healthMap } from "./health";
+import { usePlayable } from "./usePlayable";
 import { usePlayback } from "./playback";
 import { clamp, formatDuration } from "./time";
 
@@ -61,7 +64,8 @@ export function Workspace({ client, onUnauthorized }: Props) {
   // Stem groups are derived from the project; which are folded is a per-project browser setting.
   const groups = useMemo(() => (project ? deriveGroups(project) : []), [project]);
   const groupCollapse = useGroupCollapse(project?.id);
-  const projectStems = useProjectStems(client, project?.id, project?.revision);
+  const integrity = project?.sources.map((s) => `${s.id}:${s.status}`).join(",");
+  const projectStems = useProjectStems(client, project?.id, project?.revision, integrity);
 
   const unauthorized = [projectPoll.error, jobsPoll.error].some((e) => e?.status === 401);
   useEffect(() => {
@@ -108,6 +112,30 @@ export function Workspace({ client, onUnauthorized }: Props) {
 
   const rate = project?.sample_rate ?? 48000;
   const total = project?.length_samples ?? 0;
+  // The engine refuses to mix a missing or damaged source, or an original whose decoded media is
+  // gone, when an audible clip uses it. Play is off then; a source that only lacks waveform data
+  // does not stop playback. When the view cannot tell, the engine is asked once.
+  const assessment = useMemo(
+    () =>
+      project
+        ? assessPlayback(project, healthMap(project, projectStems))
+        : { blocking: [], uncertain: [], rebuildOnly: [] },
+    [project, projectStems],
+  );
+  const refusal = usePlayable(
+    client,
+    project?.id,
+    project?.revision,
+    integrity,
+    total > 0 && assessment.uncertain.length > 0,
+  );
+  const unusable = useMemo(
+    () => [
+      ...assessment.blocking.map((u) => `${u.name}: ${redactPaths(describe(u.health))}`),
+      ...(refusal ? assessment.uncertain.map((u) => `${u.name}: ${refusal}`) : []),
+    ],
+    [assessment, refusal],
+  );
   const activeClip = useMemo(() => {
     if (!project) return undefined;
     if (selection) {
@@ -126,7 +154,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
       playback.stop();
       return;
     }
-    if (!project || total === 0) return;
+    if (!project || total === 0 || unusable.length > 0) return;
     const limit = PREVIEW_LIMIT_S * rate;
     let start = selection ? selection.start : playhead >= total ? 0 : playhead;
     let end = selection ? selection.end : total;
@@ -139,7 +167,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
       .catch((err: unknown) => {
         report(err instanceof Error ? err.message : String(err));
       });
-  }, [client, playback, project, total, rate, selection, playhead, report]);
+  }, [client, playback, project, total, rate, selection, playhead, report, unusable]);
 
   // The playhead follows the audible position while playing.
   const livePlayhead =
@@ -263,9 +291,10 @@ export function Workspace({ client, onUnauthorized }: Props) {
               <button
                 type="button"
                 onClick={togglePlay}
-                disabled={total === 0}
+                disabled={total === 0 || (unusable.length > 0 && !playback.playing)}
                 data-testid="play"
                 aria-pressed={playback.playing}
+                aria-describedby={unusable.length > 0 ? "play-blocked" : undefined}
               >
                 {playback.playing ? "Pause" : "Play"}
               </button>
@@ -287,6 +316,24 @@ export function Workspace({ client, onUnauthorized }: Props) {
             </p>
           ) : (
             <>
+              {unusable.length > 0 && (
+                <p
+                  id="play-blocked"
+                  className="notice bad"
+                  role="status"
+                  data-testid="play-blocked"
+                >
+                  Playback is unavailable because the timeline uses audio the engine cannot mix:{" "}
+                  {unusable.join("; ")}. Mute or remove the clips that use it, or run the separation
+                  again.
+                </p>
+              )}
+              {assessment.rebuildOnly.length > 0 && (
+                <p className="notice" role="status" data-testid="rebuild-note">
+                  Waveform data must be rebuilt for{" "}
+                  {assessment.rebuildOnly.map((u) => u.name).join(", ")}. Playback is not affected.
+                </p>
+              )}
               <Timeline
                 client={client}
                 project={project}
