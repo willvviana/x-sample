@@ -83,6 +83,10 @@ def make_guard(
         response = await call_next(request)
         if origin is not None:
             response.headers["Access-Control-Allow-Origin"] = origin
+            # The dev UI is cross-origin; without this it cannot read the preview's level headers.
+            response.headers["Access-Control-Expose-Headers"] = (
+                "X-Preview-Clipped-Samples, X-Preview-Peak"
+            )
             response.headers["Vary"] = "Origin"
         _apply_common_headers(response, path)
         return response

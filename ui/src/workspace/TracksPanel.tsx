@@ -1,0 +1,135 @@
+import type { EngineClient, ProjectView } from "../api/client";
+import {
+  dbToGain,
+  formatDb,
+  MIN_DB,
+  mixSummary,
+  SLIDER_MAX_DB,
+  sliderValue,
+  type MixPatch,
+  type Track,
+} from "./mixer";
+
+interface Props {
+  client: EngineClient;
+  project: ProjectView;
+  apply: (action: () => Promise<unknown>) => Promise<void>;
+  onMix: (trackId: string, patch: MixPatch) => void;
+}
+
+export function TrackList({ client, project, apply, onMix }: Props) {
+  const summary = mixSummary(project.tracks);
+  return (
+    <section className="panel" aria-labelledby="tracks-title" data-testid="tracks-panel">
+      <div className="panel-head">
+        <h2 id="tracks-title">Tracks</h2>
+        <button type="button" onClick={() => void apply(() => client.addTrack())}>
+          Add track
+        </button>
+      </div>
+      <p className="small muted" role="status" data-testid="mix-summary">
+        {summary.text}
+      </p>
+      <ul className="track-list">
+        {project.tracks.map((track) => (
+          <li key={track.id} data-testid="track-item" data-track-id={track.id}>
+            <input
+              aria-label={`Name of ${track.name}`}
+              defaultValue={track.name}
+              maxLength={120}
+              onBlur={(e) => {
+                const name = e.target.value.trim();
+                if (name && name !== track.name) {
+                  void apply(() => client.patchTrack(track.id, { name }));
+                }
+              }}
+            />
+            <TrackMixer track={track} onMix={onMix} />
+            <button
+              type="button"
+              className="secondary"
+              aria-label={`Delete track ${track.name}`}
+              disabled={project.tracks.length <= 1}
+              onClick={() => void apply(() => client.deleteTrack(track.id))}
+            >
+              Delete
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="small muted">
+        Mute silences a track. Solo plays only the soloed tracks (several may be soloed). A track
+        that is both muted and soloed stays silent. Gain is in decibels; the preview and the export
+        use the same mix.
+      </p>
+    </section>
+  );
+}
+
+function TrackMixer({
+  track,
+  onMix,
+}: {
+  track: Track;
+  onMix: (trackId: string, patch: MixPatch) => void;
+}) {
+  const label = formatDb(track.gain);
+  return (
+    <div className="mixer" role="group" aria-label={`Mix controls for ${track.name}`}>
+      <button
+        type="button"
+        className={`toggle${track.muted ? " on mute-on" : ""}`}
+        aria-pressed={track.muted}
+        aria-label={`Mute ${track.name}`}
+        data-testid={`mute-${track.id}`}
+        onClick={() => {
+          onMix(track.id, { muted: !track.muted });
+        }}
+      >
+        Mute
+      </button>
+      <button
+        type="button"
+        className={`toggle${track.solo ? " on solo-on" : ""}`}
+        aria-pressed={track.solo}
+        aria-label={`Solo ${track.name}`}
+        data-testid={`solo-${track.id}`}
+        onClick={() => {
+          onMix(track.id, { solo: !track.solo });
+        }}
+      >
+        Solo
+      </button>
+      <label className="gain">
+        <input
+          type="range"
+          min={MIN_DB}
+          max={SLIDER_MAX_DB}
+          step={0.5}
+          value={sliderValue(track.gain)}
+          aria-label={`Gain of ${track.name}`}
+          aria-valuetext={label}
+          data-testid={`gain-${track.id}`}
+          onChange={(e) => {
+            onMix(track.id, { gain: dbToGain(Number(e.currentTarget.value)) });
+          }}
+        />
+        <output className="gain-readout" data-testid={`gain-readout-${track.id}`}>
+          {label}
+        </output>
+      </label>
+      <button
+        type="button"
+        className="secondary"
+        aria-label={`Reset gain of ${track.name} to 0 dB`}
+        data-testid={`gain-reset-${track.id}`}
+        disabled={track.gain === 1}
+        onClick={() => {
+          onMix(track.id, { gain: 1 });
+        }}
+      >
+        0 dB
+      </button>
+    </div>
+  );
+}

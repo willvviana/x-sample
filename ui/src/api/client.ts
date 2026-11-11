@@ -214,9 +214,25 @@ export class EngineClient {
     );
   }
   async renderMix(start: number, end: number, signal?: AbortSignal): Promise<ArrayBuffer> {
+    return (await this.renderMixLevels(start, end, signal)).bytes;
+  }
+  /** The preview and what summing the audible tracks did to its level (engine headers). */
+  async renderMixLevels(
+    start: number,
+    end: number,
+    signal?: AbortSignal,
+  ): Promise<{ bytes: ArrayBuffer; clippedSamples: number; peak: number }> {
     const q = new URLSearchParams({ start: String(start), end: String(end) });
     const init: RequestInit = signal ? { signal } : {};
-    return (await this.raw(`/api/project/render?${q.toString()}`, init)).arrayBuffer();
+    const response = await this.raw(`/api/project/render?${q.toString()}`, init);
+    const bytes = await response.arrayBuffer();
+    const clipped = Number(response.headers.get("X-Preview-Clipped-Samples"));
+    const peak = Number(response.headers.get("X-Preview-Peak"));
+    return {
+      bytes,
+      clippedSamples: Number.isFinite(clipped) ? clipped : 0,
+      peak: Number.isFinite(peak) ? peak : 0,
+    };
   }
   async renderSample(id: string): Promise<ArrayBuffer> {
     return (await this.raw(`/api/project/samples/${encodeURIComponent(id)}/render`)).arrayBuffer();

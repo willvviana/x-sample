@@ -538,6 +538,41 @@ select {
 .lane-label.muted-track {
   opacity: 0.5;
 }
+.lane-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: var(--border);
+}
+.lane-badge.solo {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.mixer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mixer .toggle[aria-pressed="true"] {
+  font-weight: 700;
+  outline: 2px solid var(--accent);
+}
+.mixer .toggle.mute-on {
+  background: var(--bad-fg);
+  color: var(--bad-bg);
+}
+.mixer .toggle.solo-on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.gain-readout {
+  min-width: 8ch;
+  font-variant-numeric: tabular-nums;
+}
 .ruler {
   position: relative;
   flex: 1;

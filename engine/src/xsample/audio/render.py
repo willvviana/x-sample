@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -106,13 +106,31 @@ def render_blocks(
             handle.close()
 
 
-def preview_wav(plan: RenderPlan, start: int, end: int) -> bytes:
-    """16-bit stereo WAV of a short region for in-browser playback."""
+class Preview(NamedTuple):
+    """A rendered preview and what summing the audible tracks did to its level."""
+
+    wav: bytes
+    peak: float  # largest absolute float sample before clipping
+    clipped_samples: int  # samples beyond full scale, counted as export counts them
+
+
+def render_preview(plan: RenderPlan, start: int, end: int) -> Preview:
+    """16-bit stereo WAV of a short region for in-browser playback.
+
+    The 16-bit encoding clips at full scale, exactly like the 16-bit export; the count and the
+    peak are reported so a caller can warn rather than let the user hear distortion unannounced."""
     blocks = list(render_blocks(plan, start, end))
     audio = np.concatenate(blocks) if blocks else np.zeros((0, OUT_CHANNELS), dtype=np.float32)
+    magnitude = np.abs(audio)
+    peak = float(np.max(magnitude)) if magnitude.size else 0.0
+    clipped = int(np.count_nonzero(magnitude > 1.0))
     buffer = io.BytesIO()
     sf.write(buffer, np.clip(audio, -1.0, 1.0), plan.sample_rate, format="WAV", subtype="PCM_16")
-    return buffer.getvalue()
+    return Preview(buffer.getvalue(), peak, clipped)
+
+
+def preview_wav(plan: RenderPlan, start: int, end: int) -> bytes:
+    return render_preview(plan, start, end).wav
 
 
 def export_audio(

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 
 from xsample.api import schemas
 from xsample.audio.peaks import SCALE, Pyramid, read_columns
-from xsample.audio.render import preview_wav
+from xsample.audio.render import render_preview
 from xsample.project import layout, ops
 from xsample.project.model import Project
 from xsample.project.store import ProjectError
@@ -310,7 +310,15 @@ def build_router(state: EngineState) -> APIRouter:
                 status_code=422,
                 detail=f"Previews are limited to {settings.preview_max_seconds:.0f} seconds",
             )
-        return Response(content=preview_wav(plan, start, end), media_type="audio/wav")
+        preview = render_preview(plan, start, end)
+        return Response(
+            content=preview.wav,
+            media_type="audio/wav",
+            headers={
+                "X-Preview-Clipped-Samples": str(preview.clipped_samples),
+                "X-Preview-Peak": f"{preview.peak:.6f}",
+            },
+        )
 
     @api.get("/project/render", tags=["audio"], response_class=Response)
     def render_mix(start: int = Query(ge=0), end: int = Query(gt=0)) -> Response:

@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4e** (`d78bcb9`). Next: **S4f**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4e** (`d78bcb9`; record `1604032`). In progress: **S4f** (gate passed, committing).
 - `main` and tags untouched (only `v0.1.0` exists).
 
 ## Milestones
@@ -15,6 +15,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4a-S4c | e51cd08, fccf582 and earlier | Separation job following, panel, grouped stem tracks, atomic placement |
 | S4d | 541084c | Placeholders for unusable stems, bounded waveform loading, playback blocked on unusable audio |
 | S4e | d78bcb9 | Cancellable preview preparation; verification that stem groups play as the engine's sample-exact mix |
+| S4f | pending | Mute/solo/gain controls, ordered change queue, preview clipping report (`docs/SEPARATION_S4F_PLAN.md`) |
 
 ## S4e (as built, pushed)
 
@@ -31,6 +32,18 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
   `docs/SEPARATION_S4E_PLAN.md`, open questions); the browser's real audio output is not asserted.
 - Mid/side test double only: there is still no genuine separation model.
 
+## S4f results
+
+pytest 579, gpu 11, ruff/mypy, npm check, e2e 180, separation x3 246, smoke -Full: all pass.
+Gate run 1 failed 6 e2e: my `lane-label-*` test id matched the `lane-` selector of existing tests (fixed, renamed `track-label-*`).
+Mute wins over solo (engine rule, documented, not changed). Engine render 16 tracks/120 s: 0.29 s.
+
+## Open items carried forward
+
+- Earlier unexplained Playwright failures (probably overlapping gate runs; not proven).
+- Browser/HTTP/cold-cache latency not measured; export-time clipping warning absent.
+- No real-model audio-quality verification (only the mid/side test double).
+
 ## Blockers and decisions needed
 
 - Genuine separation and music generation need model downloads: not done; evaluation proposal pending.
@@ -38,4 +51,4 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Next action
 
-Start S4f (stem mute/solo/gain controls) per `docs/SEPARATION_S4_PLAN.md`.
+S4g (provenance and license indicators) per `docs/SEPARATION_S4_PLAN.md`.

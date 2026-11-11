@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
-import type { ChannelMode, EngineClient, Job, ProjectList, ProjectView } from "../api/client";
+import type { ChannelMode, EngineClient, Job, ProjectList } from "../api/client";
 import { isActive } from "../jobs";
 import { usePolling } from "../usePolling";
 import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
@@ -15,6 +15,9 @@ import { useSeparation } from "../separation/useSeparation";
 import { redactPaths } from "../separation/phase";
 import { assessPlayback, describe, healthMap } from "./health";
 import { usePlayable } from "./usePlayable";
+import { useMixer } from "./useMixer";
+import type { MixPatch } from "./mixer";
+import { TrackList } from "./TracksPanel";
 import { usePlayback } from "./playback";
 import { clamp, formatDuration } from "./time";
 
@@ -54,7 +57,13 @@ export function Workspace({ client, onUnauthorized }: Props) {
   const playbackStart = useRef(0);
   const playback = usePlayback();
 
-  const project = projectPoll.data ?? undefined;
+  const serverProject = projectPoll.data ?? undefined;
+  const mixer = useMixer(client, serverProject, projectPoll.refresh, (m) => {
+    setError(m);
+  });
+  // Mixer edits the engine has not confirmed yet are laid over its project so controls, labels
+  // and the playback assessment answer at once.
+  const project = mixer.project;
   const jobs = useMemo(() => jobsPoll.data ?? [], [jobsPoll.data]);
   // Follows a separation of the open project to its real end (promotion included).
   const separation = useSeparation(client, project?.id, jobs, projectPoll.refresh);
@@ -160,6 +169,22 @@ export function Workspace({ client, onUnauthorized }: Props) {
   }, []);
   useEffect(() => cancelPreparing, [cancelPreparing]);
 
+  // A preview is a snapshot of the mix. When the user changes the mix, a preview being prepared is
+  // cancelled and playing audio is stopped (it no longer matches), and the page says so.
+  const [mixNote, setMixNote] = useState<string>();
+  const [clipNote, setClipNote] = useState<string>();
+  const changeMix = useCallback(
+    (trackId: string, patch: MixPatch) => {
+      const wasActive = playback.playing || renderAbort.current !== undefined;
+      cancelPreparing();
+      if (playback.playing) playback.stop();
+      if (wasActive) setMixNote("The mix changed, so playback stopped. Press Play to hear it.");
+      setClipNote(undefined);
+      mixer.set(trackId, patch);
+    },
+    [playback, cancelPreparing, mixer],
+  );
+
   const togglePlay = useCallback(() => {
     if (playback.playing) {
       playback.stop();
@@ -179,13 +204,25 @@ export function Workspace({ client, onUnauthorized }: Props) {
     const controller = new AbortController();
     renderAbort.current = controller;
     setPreparing(true);
-    client
-      .renderMix(start, end, controller.signal)
-      .then((bytes) => {
-        if (controller.signal.aborted) return;
+    setMixNote(undefined);
+    setClipNote(undefined);
+    // Wait until every mixer change has reached the engine, so the preview is of the current mix.
+    mixer
+      .idle()
+      .then(() => {
+        if (controller.signal.aborted) return undefined;
+        return client.renderMixLevels(start, end, controller.signal);
+      })
+      .then((result) => {
+        if (!result || controller.signal.aborted) return;
         renderAbort.current = undefined;
         setPreparing(false);
-        return playback.play(bytes);
+        if (result.clippedSamples > 0) {
+          setClipNote(
+            `This mix is too loud: ${String(result.clippedSamples)} samples are clipped (peak ${result.peak.toFixed(2)}, full scale is 1.00). Lower a track's gain.`,
+          );
+        }
+        return playback.play(result.bytes);
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
@@ -204,6 +241,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
     report,
     unusable,
     cancelPreparing,
+    mixer,
   ]);
 
   // The playhead follows the audible position while playing.
@@ -367,6 +405,16 @@ export function Workspace({ client, onUnauthorized }: Props) {
                   again.
                 </p>
               )}
+              {mixNote && (
+                <p className="notice" role="status" data-testid="mix-note">
+                  {mixNote}
+                </p>
+              )}
+              {clipNote && (
+                <p className="notice bad" role="status" data-testid="clip-warning">
+                  {clipNote}
+                </p>
+              )}
               {assessment.rebuildOnly.length > 0 && (
                 <p className="notice" role="status" data-testid="rebuild-note">
                   Waveform data must be rebuilt for{" "}
@@ -444,7 +492,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
           onError={report}
         />
 
-        <TrackList client={client} project={project} apply={apply} />
+        <TrackList client={client} project={project} apply={apply} onMix={changeMix} />
 
         <SamplesPanel
           client={client}
@@ -549,91 +597,6 @@ function EditBar(props: {
         Drag on a clip to select a region. Trimming and slicing never change the original file.
       </p>
     </div>
-  );
-}
-
-function TrackList({
-  client,
-  project,
-  apply,
-}: {
-  client: EngineClient;
-  project: ProjectView;
-  apply: (action: () => Promise<unknown>) => Promise<void>;
-}) {
-  return (
-    <section className="panel" aria-labelledby="tracks-title" data-testid="tracks-panel">
-      <div className="panel-head">
-        <h2 id="tracks-title">Tracks</h2>
-        <button type="button" onClick={() => void apply(() => client.addTrack())}>
-          Add track
-        </button>
-      </div>
-      <ul className="track-list">
-        {project.tracks.map((track) => (
-          <li key={track.id} data-testid="track-item">
-            <input
-              aria-label={`Name of ${track.name}`}
-              defaultValue={track.name}
-              maxLength={120}
-              onBlur={(e) => {
-                const name = e.target.value.trim();
-                if (name && name !== track.name) {
-                  void apply(() => client.patchTrack(track.id, { name }));
-                }
-              }}
-            />
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={track.muted}
-                onChange={(e) =>
-                  void apply(() => client.patchTrack(track.id, { muted: e.target.checked }))
-                }
-              />
-              Mute
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={track.solo}
-                onChange={(e) =>
-                  void apply(() => client.patchTrack(track.id, { solo: e.target.checked }))
-                }
-              />
-              Solo
-            </label>
-            <label className="gain">
-              Gain
-              <input
-                type="range"
-                min={0}
-                max={2}
-                step={0.05}
-                defaultValue={track.gain}
-                onPointerUp={(e) => {
-                  const gain = Number(e.currentTarget.value);
-                  void apply(() => client.patchTrack(track.id, { gain }));
-                }}
-                onKeyUp={(e) => {
-                  const gain = Number(e.currentTarget.value);
-                  void apply(() => client.patchTrack(track.id, { gain }));
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              className="secondary"
-              aria-label={`Delete track ${track.name}`}
-              disabled={project.tracks.length <= 1}
-              onClick={() => void apply(() => client.deleteTrack(track.id))}
-            >
-              Delete
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

@@ -15,7 +15,7 @@ import { expect, TOKEN } from "./fixtures";
 export const AUTH = { Authorization: `Bearer ${TOKEN}` };
 export const STATUS = "separation-status";
 
-export function tone(seconds: number): Buffer {
+export function tone(seconds: number, volume?: string): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "xsample-sep-"));
   const wav = join(dir, "tone.wav");
   execFileSync("ffmpeg", [
@@ -26,6 +26,7 @@ export function tone(seconds: number): Buffer {
     "lavfi",
     "-i",
     `sine=frequency=440:duration=${String(seconds)}`,
+    ...(volume ? ["-af", `volume=${volume}`] : []),
     "-ar",
     "44100",
     "-ac",
@@ -42,7 +43,7 @@ export interface Prepared {
 
 // The test double needs the project rate to equal its own (44.1 kHz), and the UI's project
 // form defaults to 48 kHz, so the project is made through the engine API and then opened.
-export async function prepare(page: Page, seconds: number): Promise<Prepared> {
+export async function prepare(page: Page, seconds: number, volume?: string): Promise<Prepared> {
   const closed = await page.request.post("/api/project/close", { headers: AUTH });
   expect(closed.status()).toBe(204);
   const created = await page.request.post("/api/projects", {
@@ -54,7 +55,7 @@ export async function prepare(page: Page, seconds: number): Promise<Prepared> {
   const upload = await page.request.post("/api/project/import", {
     headers: AUTH,
     params: { filename: "tone.wav" },
-    data: tone(seconds),
+    data: tone(seconds, volume),
   });
   expect(upload.status()).toBe(202);
   let sourceId = "";

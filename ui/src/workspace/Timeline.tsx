@@ -128,10 +128,23 @@ export function Timeline({
     return (
       <div className="timeline-row" key={track.id}>
         <div
-          className={`lane-label${track.muted ? " muted-track" : ""}`}
+          className={`lane-label${track.muted ? " muted-track" : ""}${track.solo ? " solo-track" : ""}`}
           style={{ width: LABEL_WIDTH }}
+          data-testid={`track-label-${track.id}`}
+          data-muted={track.muted}
+          data-solo={track.solo}
         >
           {track.name}
+          {track.muted && (
+            <span className="lane-badge" title="Muted">
+              M
+            </span>
+          )}
+          {track.solo && (
+            <span className="lane-badge solo" title="Solo">
+              S
+            </span>
+          )}
         </div>
         <Lane
           width={width}
