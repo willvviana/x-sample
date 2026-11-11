@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4f** (`28adbf8`). In progress: **S4g** (gate running).
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4g** (`0aa3875`). Next: **S4h**.
 - `main` and tags untouched (only `v0.1.0` exists).
 
 ## Milestones
@@ -16,7 +16,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4d | 541084c | Placeholders for unusable stems, bounded waveform loading, playback blocked on unusable audio |
 | S4e | d78bcb9 | Cancellable preview preparation; verification that stem groups play as the engine's sample-exact mix |
 | S4f | 28adbf8 | Mute/solo/gain controls, ordered change queue, preview clipping report (`docs/SEPARATION_S4F_PLAN.md`) |
-| S4g | pending | Provenance and license badges + details drawer per stem (`docs/SEPARATION_S4G_PLAN.md`) |
+| S4g | 0aa3875 | Provenance and license badges + details drawer per stem (`docs/SEPARATION_S4G_PLAN.md`) |
 
 ## S4e (as built, pushed)
 
@@ -52,4 +52,4 @@ Mute wins over solo (engine rule, documented, not changed). Engine render 16 tra
 
 ## Next action
 
-S4g (provenance and license indicators) per `docs/SEPARATION_S4_PLAN.md`.
+S4h (stem management) per `docs/SEPARATION_S4_PLAN.md`.
