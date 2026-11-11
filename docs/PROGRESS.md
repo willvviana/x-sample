@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4d** (`541084c`). In progress: **S4e**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4e** (`d78bcb9`). Next: **S4f**.
 - `main` and tags untouched (only `v0.1.0` exists).
 
 ## Milestones
@@ -14,9 +14,9 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 |---|---|---|
 | S4a-S4c | e51cd08, fccf582 and earlier | Separation job following, panel, grouped stem tracks, atomic placement |
 | S4d | 541084c | Placeholders for unusable stems, bounded waveform loading, playback blocked on unusable audio |
-| S4e | pending | Cancellable preview preparation; verification that stem groups play as the engine's sample-exact mix |
+| S4e | d78bcb9 | Cancellable preview preparation; verification that stem groups play as the engine's sample-exact mix |
 
-## S4e (as built, awaiting commit)
+## S4e (as built, pushed)
 
 - UI: Play becomes "Preparing... (cancel)" while the engine renders the preview. A second click,
   Stop, moving the playhead or leaving the project aborts the request (`AbortSignal` on
@@ -38,4 +38,4 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Next action
 
-Finish the S4e gate and commit; then S4f (stem mute/solo/gain controls) per `docs/SEPARATION_S4_PLAN.md`.
+Start S4f (stem mute/solo/gain controls) per `docs/SEPARATION_S4_PLAN.md`.
