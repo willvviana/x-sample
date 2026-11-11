@@ -149,9 +149,24 @@ export function Workspace({ client, onUnauthorized }: Props) {
     return project.clips.find((c) => c.id === clipId);
   }, [project, selection, clipId]);
 
+  // While the engine renders the preview, Play becomes "cancel": a second click, a move of the
+  // playhead or leaving the project aborts the request, so a stale preview never starts.
+  const [preparing, setPreparing] = useState(false);
+  const renderAbort = useRef<AbortController>(undefined);
+  const cancelPreparing = useCallback(() => {
+    renderAbort.current?.abort();
+    renderAbort.current = undefined;
+    setPreparing(false);
+  }, []);
+  useEffect(() => cancelPreparing, [cancelPreparing]);
+
   const togglePlay = useCallback(() => {
     if (playback.playing) {
       playback.stop();
+      return;
+    }
+    if (renderAbort.current) {
+      cancelPreparing();
       return;
     }
     if (!project || total === 0 || unusable.length > 0) return;
@@ -161,13 +176,35 @@ export function Workspace({ client, onUnauthorized }: Props) {
     end = Math.min(end, start + limit);
     start = clamp(start, 0, Math.max(0, end - 1));
     playbackStart.current = start;
+    const controller = new AbortController();
+    renderAbort.current = controller;
+    setPreparing(true);
     client
-      .renderMix(start, end)
-      .then((bytes) => playback.play(bytes))
+      .renderMix(start, end, controller.signal)
+      .then((bytes) => {
+        if (controller.signal.aborted) return;
+        renderAbort.current = undefined;
+        setPreparing(false);
+        return playback.play(bytes);
+      })
       .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        renderAbort.current = undefined;
+        setPreparing(false);
         report(err instanceof Error ? err.message : String(err));
       });
-  }, [client, playback, project, total, rate, selection, playhead, report, unusable]);
+  }, [
+    client,
+    playback,
+    project,
+    total,
+    rate,
+    selection,
+    playhead,
+    report,
+    unusable,
+    cancelPreparing,
+  ]);
 
   // The playhead follows the audible position while playing.
   const livePlayhead =
@@ -291,17 +328,19 @@ export function Workspace({ client, onUnauthorized }: Props) {
               <button
                 type="button"
                 onClick={togglePlay}
-                disabled={total === 0 || (unusable.length > 0 && !playback.playing)}
+                disabled={total === 0 || (unusable.length > 0 && !playback.playing && !preparing)}
                 data-testid="play"
                 aria-pressed={playback.playing}
+                aria-busy={preparing}
                 aria-describedby={unusable.length > 0 ? "play-blocked" : undefined}
               >
-                {playback.playing ? "Pause" : "Play"}
+                {playback.playing ? "Pause" : preparing ? "Preparing… (cancel)" : "Play"}
               </button>
               <button
                 type="button"
                 className="secondary"
                 onClick={() => {
+                  cancelPreparing();
                   playback.stop();
                   setPlayhead(0);
                 }}
@@ -341,6 +380,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 selection={selection}
                 selectedClipId={activeClip?.id}
                 onPlayhead={(s) => {
+                  cancelPreparing();
                   if (playback.playing) playback.stop();
                   setPlayhead(s);
                 }}

@@ -213,9 +213,10 @@ export class EngineClient {
       signal ? { signal } : {},
     );
   }
-  async renderMix(start: number, end: number): Promise<ArrayBuffer> {
+  async renderMix(start: number, end: number, signal?: AbortSignal): Promise<ArrayBuffer> {
     const q = new URLSearchParams({ start: String(start), end: String(end) });
-    return (await this.raw(`/api/project/render?${q.toString()}`)).arrayBuffer();
+    const init: RequestInit = signal ? { signal } : {};
+    return (await this.raw(`/api/project/render?${q.toString()}`, init)).arrayBuffer();
   }
   async renderSample(id: string): Promise<ArrayBuffer> {
     return (await this.raw(`/api/project/samples/${encodeURIComponent(id)}/render`)).arrayBuffer();
