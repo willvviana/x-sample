@@ -20,7 +20,7 @@ import {
 } from "./options";
 import { isTerminal, phaseText, phaseTone, redactPaths } from "./phase";
 import { SeparationStatus } from "./SeparationStatus";
-import { StemProvenance } from "./StemProvenance";
+import { StemManagement } from "./StemManagement";
 import { StemPlacement } from "./StemPlacement";
 import { useSourceStems, type ModelsState, type PanelPrefs } from "./usePanel";
 import type { SeparationController } from "./useSeparation";
@@ -355,14 +355,12 @@ export function SeparationPanel({
                 None yet.
               </p>
             )}
-            <ul className="sep-stems">
-              {stems.stems.map((stem) => (
-                <li key={stem.id} data-testid="separation-stem">
-                  <strong>{stem.name}</strong>
-                  <StemProvenance stem={stem} />
-                </li>
-              ))}
-            </ul>
+            <StemManagement
+              client={client}
+              stems={stems.stems}
+              sourceId={source.id}
+              onChanged={onPlaced}
+            />
           </section>
         )}
         {source && (
