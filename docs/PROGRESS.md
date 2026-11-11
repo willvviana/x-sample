@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4e** (`d78bcb9`; record `1604032`). Last pushed milestone: **S4f** (`28adbf8`). Next: **S4g**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4f** (`28adbf8`). Next: **S4g**.
 - `main` and tags untouched (only `v0.1.0` exists).
 
 ## Milestones
