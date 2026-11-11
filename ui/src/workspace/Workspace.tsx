@@ -492,7 +492,13 @@ export function Workspace({ client, onUnauthorized }: Props) {
           onError={report}
         />
 
-        <TrackList client={client} project={project} apply={apply} onMix={changeMix} />
+        <TrackList
+          client={client}
+          project={project}
+          apply={apply}
+          onMix={changeMix}
+          stems={projectStems}
+        />
 
         <SamplesPanel
           client={client}

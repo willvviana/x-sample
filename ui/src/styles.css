@@ -1151,3 +1151,36 @@ select {
   border: 0;
   opacity: 0.55;
 }
+.stem-prov {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 4px;
+}
+.prov-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.prov-blockers {
+  margin: 0;
+  padding-left: 1.2em;
+}
+.prov-facts {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+}
+.prov-facts div {
+  display: flex;
+  gap: 8px;
+}
+.prov-facts dt {
+  flex: none;
+  width: 11em;
+  color: var(--muted);
+}
+.prov-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

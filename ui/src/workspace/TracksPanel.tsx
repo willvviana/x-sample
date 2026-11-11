@@ -1,4 +1,5 @@
-import type { EngineClient, ProjectView } from "../api/client";
+import type { EngineClient, ProjectView, Stem } from "../api/client";
+import { StemProvenance } from "../separation/StemProvenance";
 import {
   dbToGain,
   formatDb,
@@ -15,10 +16,17 @@ interface Props {
   project: ProjectView;
   apply: (action: () => Promise<unknown>) => Promise<void>;
   onMix: (trackId: string, patch: MixPatch) => void;
+  stems?: readonly Stem[];
 }
 
-export function TrackList({ client, project, apply, onMix }: Props) {
+export function TrackList({ client, project, apply, onMix, stems = [] }: Props) {
   const summary = mixSummary(project.tracks);
+  const stemOf = (trackId: string) => {
+    const ids = new Set(
+      project.clips.filter((c) => c.track_id === trackId).map((c) => c.source_id),
+    );
+    return stems.find((s) => ids.has(s.id));
+  };
   return (
     <section className="panel" aria-labelledby="tracks-title" data-testid="tracks-panel">
       <div className="panel-head">
@@ -54,6 +62,7 @@ export function TrackList({ client, project, apply, onMix }: Props) {
             >
               Delete
             </button>
+            <TrackStem stem={stemOf(track.id)} />
           </li>
         ))}
       </ul>
@@ -132,4 +141,8 @@ function TrackMixer({
       </button>
     </div>
   );
+}
+
+function TrackStem({ stem }: { stem: Stem | undefined }) {
+  return stem ? <StemProvenance stem={stem} /> : null;
 }
