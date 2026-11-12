@@ -211,7 +211,7 @@ Template:
 - Alternatives considered: BTC (weights license unresolved); NNLS-chroma-style DSP front end (no download, uncertain gains); keeping CREMA's per-frame argmax (worse on development data); beat-level HMM smoothing (worse at every stay probability); CREMA×DSP geometric-mean hybrid (worse on development data, best on Winterreise — to be re-tested on new held-out data, not adopted).
 
 ## ADR-0015 — Conversational agent: LLM interprets, deterministic planner executes, measurements report
-- Status: Proposed (v1.0.0 plan, 2026-11-04)
+- Status: Proposed (v1.0.0 plan, 2026-11-04). First slice implemented 2026-11-12 under the sprint authorization: deterministic grammar, typed tool registry for timeline edits, one-edit executor and a report read back from the project (`engine/src/xsample/assistant`). The LLM interpreter, job tools, evaluator and refinement loop are not built.
 - Date: 2026-11-04
 - Context: Requirement 18 needs a local agent that interprets prompts, plans dependency-aware edits, executes them, evaluates, refines and explains. Small local LLMs (4–8 B) are unreliable planners and must never be the source of truth for whether something succeeded.
 - Decision:

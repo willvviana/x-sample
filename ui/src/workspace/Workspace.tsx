@@ -6,6 +6,7 @@ import { usePolling } from "../usePolling";
 import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
+import { AssistantPanel } from "./AssistantPanel";
 import { ExportVerdictNote } from "./ExportVerdictNote";
 import { LinkBar } from "./LinkBar";
 import { Timeline, type Selection } from "./Timeline";
@@ -596,6 +597,14 @@ export function Workspace({ client, onUnauthorized }: Props) {
             jobsPoll.refresh();
           }}
           onError={report}
+        />
+
+        <AssistantPanel
+          client={client}
+          playhead={playhead}
+          clipId={activeClip?.id}
+          selection={selection}
+          onChanged={projectPoll.refresh}
         />
 
         <ImportPanel client={client} disabled={false} apply={apply} />

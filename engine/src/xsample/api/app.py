@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from xsample import __version__
 from xsample.api import schemas
 from xsample.api.routes_analysis import build_analysis_router
+from xsample.api.routes_assistant import build_assistant_router
 from xsample.api.routes_project import build_router
 from xsample.api.routes_separation import build_separation_router
 from xsample.api.security import make_guard, make_token_dependency
@@ -419,6 +420,7 @@ def create_app(settings: EngineSettings) -> FastAPI:
     api.include_router(build_router(state))
     api.include_router(build_analysis_router(state))
     api.include_router(build_separation_router(state))
+    api.include_router(build_assistant_router(state))
     app.include_router(api)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST"], include_in_schema=False)

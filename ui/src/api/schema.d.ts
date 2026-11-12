@@ -833,6 +833,63 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/assistant": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Capabilities */
+    get: operations["capabilities_api_assistant_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/assistant/plan": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Plan
+     * @description Interpret a request against the open project. Read-only: nothing is executed.
+     */
+    post: operations["plan_api_assistant_plan_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/assistant/run": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Run
+     * @description Run planned steps as one edit (all or nothing) and report what the project now says.
+     */
+    post: operations["run_api_assistant_run_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1148,6 +1205,19 @@ export interface components {
       worker_memory_limit_bytes: number;
       /** Max Concurrent Jobs */
       max_concurrent_jobs: number;
+    };
+    /** Capabilities */
+    Capabilities: {
+      /** Interpreter */
+      interpreter: string;
+      /** Language Model */
+      language_model: boolean;
+      /** Tools */
+      tools: components["schemas"]["ToolOut"][];
+      /** Supported */
+      supported: string;
+      /** Not Built */
+      not_built: string[];
     };
     /**
      * ChordCorrection
@@ -1819,6 +1889,39 @@ export interface components {
       placed: components["schemas"]["PlacedClip"][];
       project: components["schemas"]["ProjectView"];
     };
+    /** Plan */
+    Plan: {
+      /**
+       * Interpreter
+       * @default deterministic grammar (no language model)
+       */
+      interpreter: string;
+      /**
+       * Steps
+       * @default []
+       */
+      steps: components["schemas"]["Step"][];
+      /**
+       * Unsupported
+       * @default []
+       */
+      unsupported: components["schemas"]["Unsupported"][];
+      /** Clarification */
+      clarification?: string | null;
+    };
+    /** PlanRequest */
+    PlanRequest: {
+      /** Text */
+      text: string;
+      /**
+       * Playhead
+       * @default 0
+       */
+      playhead: number;
+      /** Clip Id */
+      clip_id?: string | null;
+      selection?: components["schemas"]["SelectionIn"] | null;
+    };
     /** ProbeRecord */
     ProbeRecord: {
       /** Key */
@@ -2052,6 +2155,21 @@ export interface components {
        */
       max_seconds: number;
     };
+    /** Report */
+    Report: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "done" | "failed";
+      /** Results */
+      results: components["schemas"]["StepResult"][];
+      /** Revision Before */
+      revision_before: number;
+      /** Revision After */
+      revision_after: number;
+      project: components["schemas"]["ProjectView"];
+    };
     /** ResetTrimRequest */
     ResetTrimRequest: {
       /**
@@ -2106,6 +2224,11 @@ export interface components {
       /** Notes */
       notes: string[];
     };
+    /** RunRequest */
+    RunRequest: {
+      /** Steps */
+      steps: components["schemas"]["StepIn"][];
+    };
     /**
      * Sample
      * @description A named slice of a source (non-destructive); exported or placed on a track on demand.
@@ -2141,6 +2264,15 @@ export interface components {
       confidence: number;
       /** Loudness Db */
       loudness_db: number;
+    };
+    /** SelectionIn */
+    SelectionIn: {
+      /** Track Id */
+      track_id: string;
+      /** Start */
+      start: number;
+      /** End */
+      end: number;
     };
     /** SeparateRequest */
     SeparateRequest: {
@@ -2395,6 +2527,45 @@ export interface components {
       /** Corrections */
       corrections: boolean;
     };
+    /** Step */
+    Step: {
+      /** Tool */
+      tool: string;
+      /** Params */
+      params: {
+        [key: string]: unknown;
+      };
+      /** Summary */
+      summary: string;
+    };
+    /** StepIn */
+    StepIn: {
+      /** Tool */
+      tool: string;
+      /** Params */
+      params?: {
+        [key: string]: unknown;
+      };
+      /**
+       * Summary
+       * @default
+       */
+      summary: string;
+    };
+    /** StepResult */
+    StepResult: {
+      /** Tool */
+      tool: string;
+      /** Summary */
+      summary: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "done" | "failed" | "rolled_back" | "not_run";
+      /** Detail */
+      detail: string;
+    };
     /** StructureOut */
     StructureOut: {
       /** Sections */
@@ -2571,6 +2742,13 @@ export interface components {
       /** Total S */
       total_s: number;
     };
+    /** ToolOut */
+    ToolOut: {
+      /** Name */
+      name: string;
+      /** Changes */
+      changes: string;
+    };
     /** Track */
     Track: {
       /** Id */
@@ -2653,6 +2831,13 @@ export interface components {
       can_redo: boolean;
       /** Redo Label */
       redo_label?: string | null;
+    };
+    /** Unsupported */
+    Unsupported: {
+      /** Text */
+      text: string;
+      /** Reason */
+      reason: string;
     };
     /** ValidationError */
     ValidationError: {
@@ -4317,6 +4502,92 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  capabilities_api_assistant_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Capabilities"];
+        };
+      };
+    };
+  };
+  plan_api_assistant_plan_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["PlanRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Plan"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_api_assistant_run_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RunRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Report"];
         };
       };
       /** @description Validation Error */

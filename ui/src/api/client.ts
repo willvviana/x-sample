@@ -27,6 +27,10 @@ export type SeparateRequest = components["schemas"]["SeparateRequest"];
 export type StemList = components["schemas"]["StemList"];
 export type Stem = components["schemas"]["StemOut"];
 export type ExportVerdict = components["schemas"]["ExportVerdict"];
+export type AssistantPlan = components["schemas"]["Plan"];
+export type AssistantStep = components["schemas"]["Step"];
+export type AssistantReport = components["schemas"]["Report"];
+export type AssistantPlanRequest = components["schemas"]["PlanRequest"];
 export type PlacementItem = components["schemas"]["PlacementItem"];
 export type PlacementResult = components["schemas"]["PlacementResult"];
 
@@ -124,6 +128,14 @@ export class EngineClient {
   }
   redo(): Promise<ProjectView> {
     return this.post("/api/project/redo");
+  }
+  /** Interpret a typed command against the open project. Read-only. */
+  assistantPlan(body: AssistantPlanRequest): Promise<AssistantPlan> {
+    return this.post("/api/assistant/plan", body);
+  }
+  /** Run planned steps as one edit; the report is read back from the project. */
+  assistantRun(steps: AssistantStep[]): Promise<AssistantReport> {
+    return this.post("/api/assistant/run", { steps });
   }
   saveProject(): Promise<ProjectView> {
     return this.post("/api/project/save");

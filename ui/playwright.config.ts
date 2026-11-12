@@ -23,14 +23,14 @@ export default defineConfig({
     {
       name: "chromium",
       testIgnore:
-        /separation(-panel|-groups|-health|-sync|-mixer|-provenance|-stems|-links|-export|-undo)?\.spec\.ts/,
+        /separation(-panel|-groups|-health|-sync|-mixer|-provenance|-stems|-links|-export|-undo|-assistant)?\.spec\.ts/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${String(E2E_PORT)}` },
     },
     {
       // Engine started with --enable-test-separators; only separation tests run against it.
       name: "separation",
       testMatch:
-        /separation(-panel|-groups|-health|-sync|-mixer|-provenance|-stems|-links|-export|-undo)?\.spec\.ts/,
+        /separation(-panel|-groups|-health|-sync|-mixer|-provenance|-stems|-links|-export|-undo|-assistant)?\.spec\.ts/,
       use: {
         ...devices["Desktop Chrome"],
         baseURL: `http://127.0.0.1:${String(SEPARATION_PORT)}`,

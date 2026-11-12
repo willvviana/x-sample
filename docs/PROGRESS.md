@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4i/S4j** (`604d4d9`). In progress: **undo/redo (ADR-0024)**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **undo/redo** (`f187b3f`). In progress: **command interpreter (ADR-0015 first slice)**.
 - `main` and tags untouched (only `v0.1.0` exists).
 - **24-hour sprint** (owner directive): started 2026-11-12 08:10 local, deadline 2026-11-13 08:10.
   Order: S4k, S4i, S4j, open issues; genuine separation (only with locally available licensed
@@ -23,6 +23,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4h | 4ca9d13 | Stem Remove (refused with usage while in use, manifest only) and Verify (`docs/SEPARATION_S4H_PLAN.md`) |
 | S4k | 93afbf6 | Linked clips (manifest format 5, ADR-0023): linked move, trim, split, unlink (`docs/SEPARATION_S4K_PLAN.md`) |
 | S4i, S4j | 604d4d9 | Export publishing check, export clipping warning, preview limit notice (`docs/SEPARATION_S4IJ_PLAN.md`) |
+| Undo/redo | f187b3f | Undo and redo of every edit kind, kept across save and reopen (ADR-0024) |
 
 ## S4e (as built, pushed)
 
@@ -71,3 +72,23 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
   bit-identical mix, order, redo cleared by a new edit, merging, bound, reopen, stale files, a step
   that needs a removed source refused and dropped, API); `ui/tests/e2e/separation-undo.spec.ts` (2).
 - Not built: named project versions; keyboard shortcuts; undo of source removal.
+
+## Command interpreter (ADR-0015 first slice, as built)
+
+- Engine: `assistant/grammar.py` (deterministic grammar, no language model) and
+  `assistant/tools.py` (typed tool registry, one-edit executor, report read back from the project);
+  routes `GET /api/assistant`, `POST /api/assistant/plan` (read-only), `POST /api/assistant/run`.
+- Understands: mute, solo, gain in dB (absolute and relative), add, rename and remove tracks; split,
+  trim, move, remove and unlink the selected clip (linked clips follow); undo and redo; several
+  commands in one request. Names are resolved against the project; an ambiguous or missing target
+  gets a question, never a guess.
+- Not built and said so with the reason: generation, genre change, vocal and lyric editing, real
+  separation, tempo, key, effects, instruments, export, analysis and import from a command. A
+  request with one impossible part plans nothing.
+- A run is one `ProjectService.edit` (all or nothing) and one undo step. A refused step rolls the
+  whole plan back and the report says which step and why.
+- UI: "Commands" panel: Plan shows the steps, Run executes them, the report lists what the project
+  now says.
+- Tests: `engine/tests/test_assistant.py` (30), `ui/tests/e2e/separation-assistant.spec.ts` (3).
+- Not built from ADR-0015: language-model interpreter, job tools (analysis, separation, export),
+  evaluator (ADR-0017), refinement loop, stored conversation history.

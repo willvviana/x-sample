@@ -18,6 +18,7 @@ const NAMES: Record<string, string> = {
   "source.place": "add to timeline",
   "source.import": "import",
   "project.rename": "rename project",
+  "assistant.run": "command",
 };
 
 /** "Undo move clip"; an operation without a name here is shown as the engine names it. */
