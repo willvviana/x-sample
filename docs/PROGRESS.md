@@ -5,8 +5,11 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4h** (`4ca9d13`). Next: **S4k engine**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4h** (`4ca9d13`). In progress: **S4k**.
 - `main` and tags untouched (only `v0.1.0` exists).
+- **24-hour sprint** (owner directive): started 2026-11-12 08:10 local, deadline 2026-11-13 08:10.
+  Order: S4k, S4i, S4j, open issues; genuine separation (only with locally available licensed
+  weights; no downloads); studio features; release readiness. Time is recorded only for active sessions.
 
 ## Milestones
 

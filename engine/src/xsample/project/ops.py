@@ -169,45 +169,169 @@ def add_imported_source(p: Project, source: Source) -> tuple[Source, Clip]:
     return existing, clip
 
 
-def trim_clip(p: Project, clip_id: str, start: int, end: int) -> Clip:
-    """Keep only timeline range [start, end) of the clip. The source is untouched."""
+def link_members(p: Project, clip: Clip, linked: bool = True) -> list[Clip]:
+    """The clips an edit of `clip` applies to: its whole link, or the clip alone."""
+    if not linked or clip.link_id is None:
+        return [clip]
+    return [c for c in p.clips if c.link_id == clip.link_id]
+
+
+def _check_free_group(p: Project, moved: Sequence[tuple[Clip, int, int]]) -> None:
+    """Every (clip, start, end) must be free of clips outside the group and of each other."""
+    ids = {c.id for c, _, _ in moved}
+    for c, start, end in moved:
+        for other in p.clips:
+            if (
+                other.track_id == c.track_id
+                and other.id not in ids
+                and start < other.timeline_end
+                and other.timeline_start < end
+            ):
+                raise ProjectError("That would overlap another clip on the same track")
+        for d, s2, e2 in moved:
+            if d.id != c.id and d.track_id == c.track_id and start < e2 and s2 < end:
+                raise ProjectError("That would overlap another clip on the same track")
+
+
+def trim_clip(p: Project, clip_id: str, start: int, end: int, linked: bool = True) -> Clip:
+    """Keep only timeline range [start, end) of the clip and, by default, of every clip linked
+    to it (all or nothing). Sources are untouched."""
     c = clip_by_id(p, clip_id)
-    if not (c.timeline_start <= start < end <= c.timeline_end):
-        raise ProjectError("The trim range must lie inside the clip")
-    new_in = timeline_to_source(c, start)
-    c.source_in, c.timeline_start, c.duration = new_in, start, end - start
-    c.time_map = unity_time_map(new_in, start, end - start)
-    log(p, "clip.trim", clip=clip_id, start=start, end=end)
+    members = link_members(p, c, linked)
+    for m in members:
+        if not (m.timeline_start <= start < end <= m.timeline_end):
+            if m.id == c.id:
+                raise ProjectError("The trim range must lie inside the clip")
+            raise ProjectError(f"The trim range must lie inside linked clip {m.id}")
+    for m in members:
+        new_in = timeline_to_source(m, start)
+        m.source_in, m.timeline_start, m.duration = new_in, start, end - start
+        m.time_map = unity_time_map(new_in, start, end - start)
+    log(p, "clip.trim", clip=clip_id, start=start, end=end, clips=[m.id for m in members])
     return c
 
 
-def reset_trim(p: Project, clip_id: str) -> Clip:
-    """Restore the clip to the full source, keeping the audible audio where it is when possible."""
+def reset_trim(p: Project, clip_id: str, linked: bool = True) -> Clip:
+    """Restore the clip (and its link) to the full source, keeping the audible audio where it
+    is when possible."""
     c = clip_by_id(p, clip_id)
-    total = media_frames(p, c.source_id)
-    start = max(0, c.timeline_start - c.source_in)
-    _check_free(p, c.track_id, start, start + total, ignore=c.id)
-    c.source_in, c.timeline_start, c.duration = 0, start, total
-    c.time_map = unity_time_map(0, start, total)
-    log(p, "clip.reset_trim", clip=clip_id)
+    members = link_members(p, c, linked)
+    plan: list[tuple[Clip, int, int]] = []
+    for m in members:
+        total = media_frames(p, m.source_id)
+        start = max(0, m.timeline_start - m.source_in)
+        plan.append((m, start, start + total))
+    _check_free_group(p, plan)
+    for m, start, end in plan:
+        m.source_in, m.timeline_start, m.duration = 0, start, end - start
+        m.time_map = unity_time_map(0, start, end - start)
+    log(p, "clip.reset_trim", clip=clip_id, clips=[m.id for m in members])
     return c
 
 
-def move_clip(p: Project, clip_id: str, timeline_start: int) -> Clip:
+def move_clip(p: Project, clip_id: str, timeline_start: int, linked: bool = True) -> Clip:
+    """Move the clip to `timeline_start`; every linked clip shifts by the same number of
+    samples (all or nothing). `linked=False` nudges this clip alone and keeps the link."""
     c = clip_by_id(p, clip_id)
     if timeline_start < 0:
         raise ProjectError("A clip cannot start before time zero")
-    _check_free(p, c.track_id, timeline_start, timeline_start + c.duration, ignore=c.id)
-    c.timeline_start = timeline_start
-    c.time_map = unity_time_map(c.source_in, timeline_start, c.duration)
-    log(p, "clip.move", clip=clip_id, start=timeline_start)
+    delta = timeline_start - c.timeline_start
+    members = link_members(p, c, linked)
+    plan: list[tuple[Clip, int, int]] = []
+    for m in members:
+        start = m.timeline_start + delta
+        if start < 0:
+            raise ProjectError(f"Linked clip {m.id} would start before time zero")
+        plan.append((m, start, start + m.duration))
+    _check_free_group(p, plan)
+    for m, start, _end in plan:
+        m.timeline_start = start
+        m.time_map = unity_time_map(m.source_in, start, m.duration)
+    log(p, "clip.move", clip=clip_id, start=timeline_start, clips=[m.id for m in members])
     return c
 
 
-def delete_clip(p: Project, clip_id: str) -> None:
-    clip_by_id(p, clip_id)
-    p.clips = [c for c in p.clips if c.id != clip_id]
-    log(p, "clip.delete", clip=clip_id)
+def split_clip(p: Project, clip_id: str, at: int, linked: bool = True) -> list[tuple[Clip, Clip]]:
+    """Cut the clip at timeline sample `at` into two clips; every linked clip is cut at the
+    same sample (all or nothing). The left halves keep their ids and link; the right halves
+    get a new shared link, so each side stays in sync. Returns (left, right) pairs."""
+    c = clip_by_id(p, clip_id)
+    members = link_members(p, c, linked)
+    for m in members:
+        if not (m.timeline_start < at < m.timeline_end):
+            if m.id == c.id:
+                raise ProjectError("The split point must lie inside the clip")
+            raise ProjectError(f"The split point must lie inside linked clip {m.id}")
+    # A clip split alone leaves its link: its halves no longer cover what the others cover.
+    whole_link = c.link_id is not None and len(members) == len(link_members(p, c))
+    left_link = c.link_id if whole_link else None
+    right_link = new_id("lnk") if whole_link and len(members) > 1 else None
+    pairs: list[tuple[Clip, Clip]] = []
+    for m in members:
+        left_dur = at - m.timeline_start
+        right_in = timeline_to_source(m, at)
+        right = Clip(
+            id=new_id("clp"),
+            track_id=m.track_id,
+            source_id=m.source_id,
+            source_in=right_in,
+            timeline_start=at,
+            duration=m.duration - left_dur,
+            time_map=unity_time_map(right_in, at, m.duration - left_dur),
+            link_id=right_link,
+        )
+        m.duration = left_dur
+        m.time_map = unity_time_map(m.source_in, m.timeline_start, left_dur)
+        m.link_id = left_link
+        p.clips.insert(p.clips.index(m) + 1, right)
+        pairs.append((m, right))
+    log(
+        p,
+        "clip.split",
+        clip=clip_id,
+        at=at,
+        pairs=[{"left": x.id, "right": y.id} for x, y in pairs],
+    )
+    return pairs
+
+
+def delete_clip(p: Project, clip_id: str, linked: bool = False) -> None:
+    """Delete one clip; with `linked=True`, every clip linked to it as well."""
+    c = clip_by_id(p, clip_id)
+    gone = {m.id for m in link_members(p, c, linked)}
+    p.clips = [x for x in p.clips if x.id not in gone]
+    log(p, "clip.delete", clip=clip_id, clips=sorted(gone))
+
+
+def unlink_clips(p: Project, clip_id: str) -> list[str]:
+    """Remove the link from every clip linked to this one. Nothing moves."""
+    c = clip_by_id(p, clip_id)
+    if c.link_id is None:
+        raise ProjectError("The clip is not linked")
+    members = link_members(p, c)
+    for m in members:
+        m.link_id = None
+    log(p, "clip.unlink", clips=[m.id for m in members])
+    return [m.id for m in members]
+
+
+def link_clips(p: Project, clip_ids: Sequence[str]) -> str:
+    """Link clips so they are edited together. They must be on different tracks and cover the
+    same timeline range, so a later trim or split means the same thing for each."""
+    if len(set(clip_ids)) < 2 or len(set(clip_ids)) != len(clip_ids):
+        raise ProjectError("Linking needs two or more different clips")
+    clips = [clip_by_id(p, i) for i in clip_ids]
+    if len({c.track_id for c in clips}) != len(clips):
+        raise ProjectError("Linked clips must be on different tracks")
+    first = clips[0]
+    for c in clips[1:]:
+        if (c.timeline_start, c.duration) != (first.timeline_start, first.duration):
+            raise ProjectError("Linked clips must start and end at the same sample")
+    link = new_id("lnk")
+    for c in clips:
+        c.link_id = link
+    log(p, "clip.link", link=link, clips=[c.id for c in clips])
+    return link
 
 
 # --- separated stems (ADR-0020) ---------------------------------------------------------------
@@ -368,6 +492,8 @@ def place_sources(
     if not items:
         raise ProjectError("Nothing to place")
     placed: list[tuple[Clip, Source]] = []
+    # Two or more sources placed together are edited together until the user unlinks them.
+    link = new_id("lnk") if len(items) > 1 else None
     for source_id, track_id, name in items:
         try:
             source = p.source(source_id)
@@ -399,6 +525,7 @@ def place_sources(
             timeline_start=at,
             duration=frames,
             time_map=unity_time_map(0, at, frames),
+            link_id=link,
         )
         p.clips.append(clip)  # appended now so a later item on the same track sees it
         placed.append((clip, source))
@@ -406,6 +533,7 @@ def place_sources(
         p,
         "source.place",
         at=at,
+        link=link,
         items=[{"source": s.id, "clip": c.id, "track": c.track_id} for c, s in placed],
     )
     return placed

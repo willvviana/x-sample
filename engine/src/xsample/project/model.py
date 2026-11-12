@@ -17,7 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # 3: tag corrections may be kind "vocal" and may reject a detected tag (present=false).
 # 4: `Source.derived` and origin "separation" (a stem separated from another source, ADR-0020).
 # Format 1-3 manifests load unchanged (no derivation) and are written back as 4.
-FORMAT_VERSION = 4
+# 5: `Clip.link_id` (clips edited together, ADR-0023). Additive: format 1-4 manifests load
+# unchanged (no links, nothing is linked by the upgrade) and are written back as 5.
+FORMAT_VERSION = 5
 MAX_CHORD_CORRECTIONS = 4000
 MAX_TAGS = 100
 MAX_TRACKS = 64
@@ -127,6 +129,8 @@ class Clip(_M):
     timeline_start: int = Field(ge=0)
     duration: int = Field(gt=0)
     time_map: list[Anchor]
+    # Clips sharing a link id are moved, trimmed and split together (ADR-0023). None: independent.
+    link_id: str | None = Field(default=None, pattern=r"^lnk_[0-9a-f]{10}$")
 
     @property
     def timeline_end(self) -> int:

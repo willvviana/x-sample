@@ -366,6 +366,57 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/clips/{clip_id}/split": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Split Clip */
+    post: operations["split_clip_api_project_clips__clip_id__split_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/clips/{clip_id}/unlink": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Unlink Clips */
+    post: operations["unlink_clips_api_project_clips__clip_id__unlink_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/links": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Link Clips */
+    post: operations["link_clips_api_project_links_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/clips/{clip_id}/slice": {
     parameters: {
       query?: never;
@@ -1131,6 +1182,8 @@ export interface components {
       duration: number;
       /** Time Map */
       time_map: components["schemas"]["Anchor"][];
+      /** Link Id */
+      link_id?: string | null;
     };
     /** ContourPoint */
     ContourPoint: {
@@ -1515,6 +1568,11 @@ export interface components {
         [key: string]: components["schemas"]["PurposeVerdict"];
       };
     };
+    /** LinkRequest */
+    LinkRequest: {
+      /** Clip Ids */
+      clip_ids: string[];
+    };
     /**
      * Media
      * @description Re-creatable decoded working copy of a source at the project rate.
@@ -1588,6 +1646,11 @@ export interface components {
     MoveRequest: {
       /** Timeline Start */
       timeline_start: number;
+      /**
+       * Linked
+       * @default true
+       */
+      linked: boolean;
     };
     /** PeaksOut */
     PeaksOut: {
@@ -1886,6 +1949,14 @@ export interface components {
        */
       max_seconds: number;
     };
+    /** ResetTrimRequest */
+    ResetTrimRequest: {
+      /**
+       * Linked
+       * @default true
+       */
+      linked: boolean;
+    };
     /** RhythmOut */
     RhythmOut: {
       /**
@@ -2120,6 +2191,16 @@ export interface components {
        * @enum {string}
        */
       status: "ok" | "needs_rebuild" | "missing_original" | "damaged";
+    };
+    /** SplitRequest */
+    SplitRequest: {
+      /** At */
+      at: number;
+      /**
+       * Linked
+       * @default true
+       */
+      linked: boolean;
     };
     /** StemIntegrityOut */
     StemIntegrityOut: {
@@ -2431,6 +2512,11 @@ export interface components {
       start: number;
       /** End */
       end: number;
+      /**
+       * Linked
+       * @default true
+       */
+      linked: boolean;
     };
     /**
      * Unavailable
@@ -3086,7 +3172,11 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["ResetTrimRequest"] | null;
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {
@@ -3145,6 +3235,74 @@ export interface operations {
   };
   delete_clip_api_project_clips__clip_id__delete: {
     parameters: {
+      query?: {
+        linked?: boolean;
+      };
+      header?: never;
+      path: {
+        clip_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  split_clip_api_project_clips__clip_id__split_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        clip_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SplitRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  unlink_clips_api_project_clips__clip_id__unlink_post: {
+    parameters: {
       query?: never;
       header?: never;
       path: {
@@ -3153,6 +3311,39 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  link_clips_api_project_links_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LinkRequest"];
+      };
+    };
     responses: {
       /** @description Successful Response */
       200: {

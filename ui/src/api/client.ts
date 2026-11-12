@@ -157,11 +157,27 @@ export class EngineClient {
   deleteTrack(id: string): Promise<ProjectView> {
     return this.del(`/api/project/tracks/${encodeURIComponent(id)}`);
   }
-  trimClip(id: string, start: number, end: number): Promise<ProjectView> {
-    return this.post(`/api/project/clips/${encodeURIComponent(id)}/trim`, { start, end });
+  // Clip edits apply to every clip linked to the clip (ADR-0023) unless `linked` is false.
+  trimClip(id: string, start: number, end: number, linked = true): Promise<ProjectView> {
+    return this.post(`/api/project/clips/${encodeURIComponent(id)}/trim`, { start, end, linked });
   }
-  resetTrim(id: string): Promise<ProjectView> {
-    return this.post(`/api/project/clips/${encodeURIComponent(id)}/reset-trim`);
+  resetTrim(id: string, linked = true): Promise<ProjectView> {
+    return this.post(`/api/project/clips/${encodeURIComponent(id)}/reset-trim`, { linked });
+  }
+  moveClip(id: string, timelineStart: number, linked = true): Promise<ProjectView> {
+    return this.post(`/api/project/clips/${encodeURIComponent(id)}/move`, {
+      timeline_start: timelineStart,
+      linked,
+    });
+  }
+  splitClip(id: string, at: number, linked = true): Promise<ProjectView> {
+    return this.post(`/api/project/clips/${encodeURIComponent(id)}/split`, { at, linked });
+  }
+  unlinkClips(id: string): Promise<ProjectView> {
+    return this.post(`/api/project/clips/${encodeURIComponent(id)}/unlink`);
+  }
+  linkClips(clipIds: string[]): Promise<ProjectView> {
+    return this.post("/api/project/links", { clip_ids: clipIds });
   }
   deleteClip(id: string): Promise<ProjectView> {
     return this.del(`/api/project/clips/${encodeURIComponent(id)}`);

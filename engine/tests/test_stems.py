@@ -194,15 +194,18 @@ def downgrade(root: Path, version: int) -> None:
     path = root / layout.MANIFEST
     raw = json.loads(path.read_text("utf-8"))
     raw["format_version"] = version
-    for s in raw["sources"]:
-        s.pop("derived", None)
+    if version < 4:
+        for s in raw["sources"]:
+            s.pop("derived", None)
+    for c in raw["clips"]:
+        c.pop("link_id", None)  # format 5
     if version < 2:
         raw.pop("analysis", None)
     path.write_text(json.dumps(raw), "utf-8")
 
 
 @pytest.mark.parametrize("version", [1, 2, 3])
-def test_older_projects_load_unchanged_and_are_written_as_format_4(
+def test_older_projects_load_unchanged_and_are_written_as_the_current_format(
     settings: EngineSettings, tmp_path: Path, version: int
 ) -> None:
     svc = ProjectService(settings)
@@ -220,7 +223,7 @@ def test_older_projects_load_unchanged_and_are_written_as_format_4(
     assert view.sources[0].status == "ok" and view.sources[0].origin == "import"
     reopened.save()
     written = json.loads((root / layout.MANIFEST).read_text("utf-8"))
-    assert written["format_version"] == FORMAT_VERSION == 4
+    assert written["format_version"] == FORMAT_VERSION == 5
     assert written["sources"][0]["derived"] is None
     reopened.close()
 

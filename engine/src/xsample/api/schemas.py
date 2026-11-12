@@ -183,10 +183,25 @@ class TrackPatch(_Req):
 class TrimRequest(_Req):
     start: Sample
     end: Sample
+    linked: bool = True  # also trim every clip linked to this one
 
 
 class MoveRequest(_Req):
     timeline_start: Sample
+    linked: bool = True  # False nudges this clip alone and keeps the link
+
+
+class ResetTrimRequest(_Req):
+    linked: bool = True
+
+
+class SplitRequest(_Req):
+    at: Sample
+    linked: bool = True
+
+
+class LinkRequest(_Req):
+    clip_ids: list[str] = Field(min_length=2, max_length=64)
 
 
 class SliceRequest(_Req):

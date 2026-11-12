@@ -6,6 +6,7 @@ import { usePolling } from "../usePolling";
 import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
+import { LinkBar } from "./LinkBar";
 import { Timeline, type Selection } from "./Timeline";
 import { SeparationPanel } from "../separation/SeparationPanel";
 import { useSeparationModels, useSeparationPrefs } from "../separation/usePanel";
@@ -145,6 +146,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
     ],
     [assessment, refusal],
   );
+  const [together, setTogether] = useState(true);
   const activeClip = useMemo(() => {
     if (!project) return undefined;
     if (selection) {
@@ -442,6 +444,29 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 stems={projectStems}
               />
               {playback.error && <p className="notice bad">Playback failed: {playback.error}</p>}
+              <LinkBar
+                clips={project.clips}
+                clip={activeClip}
+                playhead={playhead}
+                together={together}
+                onTogether={setTogether}
+                onMove={() => {
+                  if (activeClip)
+                    void apply(() => client.moveClip(activeClip.id, playhead, together));
+                }}
+                onSplit={() => {
+                  if (activeClip) {
+                    void apply(() => client.splitClip(activeClip.id, playhead, together));
+                    setSelection(undefined);
+                  }
+                }}
+                onUnlink={() => {
+                  if (activeClip) void apply(() => client.unlinkClips(activeClip.id));
+                }}
+                onLink={(ids) => {
+                  void apply(() => client.linkClips(ids));
+                }}
+              />
               <EditBar
                 disabled={busy}
                 hasSelection={selection !== undefined}
@@ -449,7 +474,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 onTrim={() => {
                   if (activeClip && selection) {
                     void apply(() =>
-                      client.trimClip(activeClip.id, selection.start, selection.end),
+                      client.trimClip(activeClip.id, selection.start, selection.end, together),
                     );
                     setSelection(undefined);
                   }
@@ -462,7 +487,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
                   }
                 }}
                 onReset={() => {
-                  if (activeClip) void apply(() => client.resetTrim(activeClip.id));
+                  if (activeClip) void apply(() => client.resetTrim(activeClip.id, together));
                 }}
                 onDelete={() => {
                   if (activeClip) void apply(() => client.deleteClip(activeClip.id));

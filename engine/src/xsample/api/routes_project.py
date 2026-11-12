@@ -124,22 +124,38 @@ def build_router(state: EngineState) -> APIRouter:
 
     @api.post("/project/clips/{clip_id}/trim", response_model=ProjectView, tags=["editing"])
     def trim_clip(clip_id: str, req: schemas.TrimRequest) -> ProjectView:
-        svc.edit(lambda p: ops.trim_clip(p, clip_id, req.start, req.end))
+        svc.edit(lambda p: ops.trim_clip(p, clip_id, req.start, req.end, req.linked))
         return svc.view_required()
 
     @api.post("/project/clips/{clip_id}/reset-trim", response_model=ProjectView, tags=["editing"])
-    def reset_trim(clip_id: str) -> ProjectView:
-        svc.edit(lambda p: ops.reset_trim(p, clip_id))
+    def reset_trim(clip_id: str, req: schemas.ResetTrimRequest | None = None) -> ProjectView:
+        linked = req.linked if req is not None else True
+        svc.edit(lambda p: ops.reset_trim(p, clip_id, linked))
         return svc.view_required()
 
     @api.post("/project/clips/{clip_id}/move", response_model=ProjectView, tags=["editing"])
     def move_clip(clip_id: str, req: schemas.MoveRequest) -> ProjectView:
-        svc.edit(lambda p: ops.move_clip(p, clip_id, req.timeline_start))
+        svc.edit(lambda p: ops.move_clip(p, clip_id, req.timeline_start, req.linked))
         return svc.view_required()
 
     @api.delete("/project/clips/{clip_id}", response_model=ProjectView, tags=["editing"])
-    def delete_clip(clip_id: str) -> ProjectView:
-        svc.edit(lambda p: ops.delete_clip(p, clip_id))
+    def delete_clip(clip_id: str, linked: bool = False) -> ProjectView:
+        svc.edit(lambda p: ops.delete_clip(p, clip_id, linked))
+        return svc.view_required()
+
+    @api.post("/project/clips/{clip_id}/split", response_model=ProjectView, tags=["editing"])
+    def split_clip(clip_id: str, req: schemas.SplitRequest) -> ProjectView:
+        svc.edit(lambda p: ops.split_clip(p, clip_id, req.at, req.linked))
+        return svc.view_required()
+
+    @api.post("/project/clips/{clip_id}/unlink", response_model=ProjectView, tags=["editing"])
+    def unlink_clips(clip_id: str) -> ProjectView:
+        svc.edit(lambda p: ops.unlink_clips(p, clip_id))
+        return svc.view_required()
+
+    @api.post("/project/links", response_model=ProjectView, tags=["editing"])
+    def link_clips(req: schemas.LinkRequest) -> ProjectView:
+        svc.edit(lambda p: ops.link_clips(p, req.clip_ids))
         return svc.view_required()
 
     @api.post("/project/clips/{clip_id}/slice", response_model=ProjectView, tags=["editing"])

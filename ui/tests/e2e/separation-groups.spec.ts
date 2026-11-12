@@ -407,39 +407,58 @@ test("a placement answered after the project was closed shows nowhere", async ({
   expect(await stemCount(page)).toBe(0);
 });
 
-test("editing one stem leaves its siblings untouched", async ({ page }) => {
+async function selectOnFirstStemLane(page: Page, from: number, to: number) {
+  const lane = page.getByTestId("stem-group").locator('[data-testid^="lane-"]').first();
+  const box = await lane.boundingBox();
+  if (!box) throw new Error("lane not visible");
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * from, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * ((from + to) / 2), y, { steps: 4 });
+  await page.mouse.move(box.x + box.width * to, y, { steps: 4 });
+  await page.mouse.up();
+}
+
+// Since S4k (ADR-0023) stems placed together are linked: a trim applies to every stem at the
+// same samples by default, and to one stem only when the user turns that off.
+test("trimming one stem trims its linked siblings identically, or only itself on request", async ({
+  page,
+}) => {
   await separated(page);
   await page.getByTestId("place-at-start").check();
   await page.getByTestId("place-stems").click();
   await expect(page.getByTestId("stem-group").locator('[data-testid^="lane-"]')).toHaveCount(2);
   const before = stemClips(await view(page));
 
-  // Select a range on the first stem lane and trim: only that clip changes.
-  const lane = page.getByTestId("stem-group").locator('[data-testid^="lane-"]').first();
-  const box = await lane.boundingBox();
-  if (!box) throw new Error("lane not visible");
-  const y = box.y + box.height / 2;
-  await page.mouse.move(box.x + box.width * 0.2, y);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.4, y, { steps: 4 });
-  await page.mouse.move(box.x + box.width * 0.6, y, { steps: 4 });
-  await page.mouse.up();
+  await selectOnFirstStemLane(page, 0.2, 0.6);
   await page.getByTestId("trim").click();
-
   await expect
     .poll(
       async () =>
         stemClips(await view(page)).filter((c) => c.duration !== before[0]?.duration).length,
     )
+    .toBe(2);
+  const linked = stemClips(await view(page));
+  expect(new Set(linked.map((c) => `${String(c.timeline_start)}/${String(c.duration)}`)).size).toBe(
+    1,
+  );
+  expect(new Set(linked.map((c) => c.source_in)).size).toBe(1);
+  expect(linked[0]?.source_in).toBe(linked[0]?.timeline_start);
+
+  // One stem only: its sibling is byte-for-byte what it was.
+  await selectOnFirstStemLane(page, 0.3, 0.4);
+  await page.getByTestId("edit-together").uncheck();
+  await page.getByTestId("trim").click();
+  await expect
+    .poll(
+      async () =>
+        stemClips(await view(page)).filter((c) => c.duration !== linked[0]?.duration).length,
+    )
     .toBe(1);
   const after = stemClips(await view(page));
-  const changed = after.filter((c) => c.duration !== before[0]?.duration);
-  const kept = after.filter((c) => c.duration === before[0]?.duration);
-  expect(changed).toHaveLength(1);
+  const kept = after.filter((c) => c.duration === linked[0]?.duration);
   expect(kept).toHaveLength(1);
-  const sibling = before.find((c) => c.id === kept[0]?.id);
-  expect(kept[0]).toEqual(sibling);
-  // The group still shows both stems, and says edits are per stem.
+  expect(kept[0]).toEqual(linked.find((c) => c.id === kept[0]?.id));
   await expect(page.getByTestId("stem-group-count")).toHaveText("2 stems");
 });
 
