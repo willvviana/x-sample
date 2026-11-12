@@ -210,6 +210,47 @@ class StemList(BaseModel):
     stems: list[StemOut]
 
 
+UNCHECKED_RIGHTS = (
+    "X-Sample does not check your rights to imported or recorded audio; "
+    "that remains your responsibility."
+)
+
+
+class VerdictSource(BaseModel):
+    source_id: str
+    name: str
+    kind: Literal["stem", "audio"]
+    origin: str
+    model_id: str | None
+    model_version: str | None
+    test_double: bool
+    clearance: Clearance | None
+    # None for audio that is not a stem: nothing is known about its rights here.
+    publishable: bool | None
+    blockers: list[str]
+
+
+class LocalVerdict(BaseModel):
+    allowed: Literal[True] = True  # saving to this computer is never restricted
+    note: str = "The file is written on this computer only."
+
+
+class PublishingVerdict(BaseModel):
+    """Model-license facts only. `blocked=False` is not a clearance of the whole export."""
+
+    blocked: bool
+    reasons: list[str]
+    unchecked: list[str]
+
+
+class ExportVerdict(BaseModel):
+    kind: Literal["sample", "selection"]
+    empty: bool  # nothing audible would be exported
+    local: LocalVerdict
+    publishing: PublishingVerdict
+    sources: list[VerdictSource]
+
+
 # --- builders ------------------------------------------------------------------------------
 
 
@@ -498,6 +539,71 @@ def build_separation_router(
             if item is not None:
                 out.append(item)
         return StemList(stems=out)
+
+    @api.get("/project/export-verdict", response_model=ExportVerdict, tags=["separation"])
+    def export_verdict(
+        kind: Literal["sample", "selection"],
+        sample_id: Annotated[str | None, Query(max_length=64)] = None,
+        start: Annotated[int | None, Query(ge=0)] = None,
+        end: Annotated[int | None, Query(ge=0)] = None,
+    ) -> ExportVerdict:
+        """What an export would contain and whether model licenses block publishing it.
+
+        Read-only. It never refuses an export: local export stays available for any content."""
+        used = svc.read(
+            lambda _r, p: [
+                s.model_copy(deep=True) for s in ops.export_sources(p, kind, sample_id, start, end)
+            ]
+        )
+        sources: list[VerdictSource] = []
+        reasons: list[str] = []
+        unchecked: list[str] = []
+        for s in used:
+            d = s.derived
+            if d is None:
+                sources.append(
+                    VerdictSource(
+                        source_id=s.id,
+                        name=s.original_name,
+                        kind="audio",
+                        origin=s.origin,
+                        model_id=None,
+                        model_version=None,
+                        test_double=False,
+                        clearance=None,
+                        publishable=None,
+                        blockers=[],
+                    )
+                )
+                continue
+            blockers = blockers_for_derived(d)
+            sources.append(
+                VerdictSource(
+                    source_id=s.id,
+                    name=s.original_name,
+                    kind="stem",
+                    origin=s.origin,
+                    model_id=d.model_id,
+                    model_version=d.model_version,
+                    test_double=d.test_double,
+                    clearance=LicenseEvidence.from_json(d.license).clearance.value,
+                    publishable=not blockers,
+                    blockers=blockers,
+                )
+            )
+            reasons.extend(f"{s.original_name}: {b}" for b in blockers)
+        if sources:
+            # A stem is made from audio the user brought in, so the note applies to it too.
+            unchecked.append(UNCHECKED_RIGHTS)
+        return ExportVerdict(
+            kind=kind,
+            empty=not sources,
+            local=LocalVerdict(),
+            publishing=PublishingVerdict(
+                blocked=bool(reasons), reasons=reasons, unchecked=unchecked
+            ),
+            sources=sources,
+        )
 
     @api.delete("/project/stems/{stem_id}", response_model=ProjectView, tags=["separation"])
     def remove_stem(stem_id: Annotated[str, PathParam(pattern=SOURCE_ID)]) -> ProjectView:

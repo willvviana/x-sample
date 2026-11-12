@@ -26,6 +26,7 @@ export type SeparationJob = components["schemas"]["SeparationJobOut"];
 export type SeparateRequest = components["schemas"]["SeparateRequest"];
 export type StemList = components["schemas"]["StemList"];
 export type Stem = components["schemas"]["StemOut"];
+export type ExportVerdict = components["schemas"]["ExportVerdict"];
 export type PlacementItem = components["schemas"]["PlacementItem"];
 export type PlacementResult = components["schemas"]["PlacementResult"];
 
@@ -334,6 +335,19 @@ export class EngineClient {
     if (options.verify) q.set("verify", "true");
     const query = q.toString();
     return this.request(`/api/project/stems${query ? `?${query}` : ""}`);
+  }
+  /** Read-only: what an export would contain and whether model licenses block publishing. */
+  exportVerdict(
+    target:
+      { kind: "selection"; start: number; end: number } | { kind: "sample"; sampleId: string },
+  ): Promise<ExportVerdict> {
+    const q = new URLSearchParams({ kind: target.kind });
+    if (target.kind === "sample") q.set("sample_id", target.sampleId);
+    else {
+      q.set("start", String(target.start));
+      q.set("end", String(target.end));
+    }
+    return this.request(`/api/project/export-verdict?${q.toString()}`);
   }
   removeStem(stemId: string): Promise<ProjectView> {
     return this.del(`/api/project/stems/${encodeURIComponent(stemId)}`);

@@ -6,6 +6,7 @@ import { usePolling } from "../usePolling";
 import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
+import { ExportVerdictNote } from "./ExportVerdictNote";
 import { LinkBar } from "./LinkBar";
 import { Timeline, type Selection } from "./Timeline";
 import { SeparationPanel } from "../separation/SeparationPanel";
@@ -20,6 +21,7 @@ import { useMixer } from "./useMixer";
 import type { MixPatch } from "./mixer";
 import { TrackList } from "./TracksPanel";
 import { usePlayback } from "./playback";
+import { previewWindow } from "./previewWindow";
 import { clamp, formatDuration } from "./time";
 
 interface Props {
@@ -56,7 +58,13 @@ export function Workspace({ client, onUnauthorized }: Props) {
   const [clipId, setClipId] = useState<string>();
   const [grid, setGrid] = useState<BeatGrid>();
   const playbackStart = useRef(0);
-  const playback = usePlayback();
+  // A preview covers at most PREVIEW_LIMIT_S. When a longer stretch was asked for, the window
+  // that was played ends here, and the playhead moves there so Play continues with the next one.
+  const windowEnd = useRef<number>(undefined);
+  const playback = usePlayback(() => {
+    if (windowEnd.current !== undefined) setPlayhead(windowEnd.current);
+    windowEnd.current = undefined;
+  });
 
   const serverProject = projectPoll.data ?? undefined;
   const mixer = useMixer(client, serverProject, projectPoll.refresh, (m) => {
@@ -175,6 +183,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
   // cancelled and playing audio is stopped (it no longer matches), and the page says so.
   const [mixNote, setMixNote] = useState<string>();
   const [clipNote, setClipNote] = useState<string>();
+  const [limitNote, setLimitNote] = useState<string>();
   const changeMix = useCallback(
     (trackId: string, patch: MixPatch) => {
       const wasActive = playback.playing || renderAbort.current !== undefined;
@@ -200,9 +209,20 @@ export function Workspace({ client, onUnauthorized }: Props) {
     const limit = PREVIEW_LIMIT_S * rate;
     let start = selection ? selection.start : playhead >= total ? 0 : playhead;
     let end = selection ? selection.end : total;
+    const wanted = end;
     end = Math.min(end, start + limit);
     start = clamp(start, 0, Math.max(0, end - 1));
     playbackStart.current = start;
+    const window = previewWindow(
+      start,
+      end,
+      wanted,
+      rate,
+      PREVIEW_LIMIT_S,
+      selection !== undefined,
+    );
+    setLimitNote(window.note);
+    windowEnd.current = window.continueAt;
     const controller = new AbortController();
     renderAbort.current = controller;
     setPreparing(true);
@@ -253,6 +273,8 @@ export function Workspace({ client, onUnauthorized }: Props) {
       : playhead;
 
   const previewSample = (sampleId: string) => {
+    windowEnd.current = undefined;
+    setLimitNote(undefined);
     client
       .renderSample(sampleId)
       .then((bytes) => playback.play(bytes))
@@ -412,6 +434,11 @@ export function Workspace({ client, onUnauthorized }: Props) {
                   {mixNote}
                 </p>
               )}
+              {limitNote && (
+                <p className="notice" role="status" data-testid="preview-limit">
+                  {limitNote}
+                </p>
+              )}
               {clipNote && (
                 <p className="notice bad" role="status" data-testid="clip-warning">
                   {clipNote}
@@ -444,6 +471,13 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 stems={projectStems}
               />
               {playback.error && <p className="notice bad">Playback failed: {playback.error}</p>}
+              {selection && selection.end > selection.start && (
+                <ExportVerdictNote
+                  client={client}
+                  target={{ kind: "selection", start: selection.start, end: selection.end }}
+                  revision={project.revision}
+                />
+              )}
               <LinkBar
                 clips={project.clips}
                 clip={activeClip}

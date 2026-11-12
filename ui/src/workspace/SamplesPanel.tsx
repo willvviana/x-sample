@@ -1,3 +1,5 @@
+import { clippingNote } from "./exportVerdict";
+import { ExportVerdictNote } from "./ExportVerdictNote";
 import { useState } from "react";
 
 import type { EngineClient, ProjectView } from "../api/client";
@@ -112,6 +114,11 @@ export function SamplesPanel({ client, project, playhead, onPreview, onChanged, 
               >
                 Delete
               </button>
+              <ExportVerdictNote
+                client={client}
+                target={{ kind: "sample", sampleId: sample.id }}
+                revision={project.revision}
+              />
             </li>
           ))}
         </ul>
@@ -141,6 +148,11 @@ export function SamplesPanel({ client, project, playhead, onPreview, onChanged, 
               >
                 Download
               </button>
+              {clippingNote(e.subtype, e.processing.output) && (
+                <p className="notice bad small full" role="alert" data-testid="export-clipping">
+                  {e.filename}: {clippingNote(e.subtype, e.processing.output)}
+                </p>
+              )}
             </li>
           ))}
         </ul>

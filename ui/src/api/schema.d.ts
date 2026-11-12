@@ -760,6 +760,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/export-verdict": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export Verdict
+     * @description What an export would contain and whether model licenses block publishing it.
+     *
+     *     Read-only. It never refuses an export: local export stays available for any content.
+     */
+    get: operations["export_verdict_api_project_export_verdict_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/stems/{stem_id}": {
     parameters: {
       query?: never;
@@ -1375,6 +1397,20 @@ export interface components {
        */
       subtype: "PCM_16" | "PCM_24" | "FLOAT";
     };
+    /** ExportVerdict */
+    ExportVerdict: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "sample" | "selection";
+      /** Empty */
+      empty: boolean;
+      local: components["schemas"]["LocalVerdict"];
+      publishing: components["schemas"]["PublishingVerdict"];
+      /** Sources */
+      sources: components["schemas"]["VerdictSource"][];
+    };
     /** GpuInfo */
     GpuInfo: {
       /** Name */
@@ -1572,6 +1608,20 @@ export interface components {
     LinkRequest: {
       /** Clip Ids */
       clip_ids: string[];
+    };
+    /** LocalVerdict */
+    LocalVerdict: {
+      /**
+       * Allowed
+       * @default true
+       * @constant
+       */
+      allowed: true;
+      /**
+       * Note
+       * @default The file is written on this computer only.
+       */
+      note: string;
     };
     /**
      * Media
@@ -1924,6 +1974,18 @@ export interface components {
       adopted: string[];
       /** Error */
       error?: string | null;
+    };
+    /**
+     * PublishingVerdict
+     * @description Model-license facts only. `blocked=False` is not a clearance of the whole export.
+     */
+    PublishingVerdict: {
+      /** Blocked */
+      blocked: boolean;
+      /** Reasons */
+      reasons: string[];
+      /** Unchecked */
+      unchecked: string[];
     };
     /** PurposeVerdict */
     PurposeVerdict: {
@@ -2543,6 +2605,32 @@ export interface components {
       input?: unknown;
       /** Context */
       ctx?: Record<string, never>;
+    };
+    /** VerdictSource */
+    VerdictSource: {
+      /** Source Id */
+      source_id: string;
+      /** Name */
+      name: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "stem" | "audio";
+      /** Origin */
+      origin: string;
+      /** Model Id */
+      model_id: string | null;
+      /** Model Version */
+      model_version: string | null;
+      /** Test Double */
+      test_double: boolean;
+      /** Clearance */
+      clearance: ("cleared" | "unresolved" | "restricted") | null;
+      /** Publishable */
+      publishable: boolean | null;
+      /** Blockers */
+      blockers: string[];
     };
   };
   responses: never;
@@ -4063,6 +4151,40 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["StemList"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  export_verdict_api_project_export_verdict_get: {
+    parameters: {
+      query: {
+        kind: "sample" | "selection";
+        sample_id?: string | null;
+        start?: number | null;
+        end?: number | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExportVerdict"];
         };
       };
       /** @description Validation Error */

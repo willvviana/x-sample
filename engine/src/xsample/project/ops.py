@@ -593,6 +593,32 @@ def mix_plan(p: Project, root: Path, cached: bool = False) -> RenderPlan:
     return RenderPlan(p.sample_rate, segments)
 
 
+def export_sources(
+    p: Project, kind: str, sample_id: str | None, start: int | None, end: int | None
+) -> list[Source]:
+    """The sources whose audio an export would contain, in project order (no files are read).
+
+    A selection follows `mix_plan`: muted tracks, tracks excluded by a solo, tracks at zero gain
+    and clips outside [start, end) contribute nothing. A sample is its one source."""
+    if kind == "sample":
+        if sample_id is None:
+            raise ProjectError("sample_id is required for a sample")
+        used = {sample_by_id(p, sample_id).source_id}
+    else:
+        if start is None or end is None or end <= start:
+            raise ProjectError("A non-empty start/end selection is required")
+        soloing = any(t.solo for t in p.tracks)
+        audible = {
+            t.id for t in p.tracks if not t.muted and (t.solo or not soloing) and t.gain > 0.0
+        }
+        used = {
+            c.source_id
+            for c in p.clips
+            if c.track_id in audible and c.timeline_start < end and start < c.timeline_end
+        }
+    return [s for s in p.sources if s.id in used]
+
+
 def sample_plan(p: Project, root: Path, sample_id: str, cached: bool = False) -> RenderPlan:
     s = sample_by_id(p, sample_id)
     return RenderPlan(

@@ -189,7 +189,15 @@ def export_audio(
         "export.render",
         {"format": fmt, "subtype": subtype, "start": start, "end": end, **describe},
         [],
-        {"file": final.name, "frames": total, "pcm_sha256": pcm.hexdigest()},
+        {
+            "file": final.name,
+            "frames": total,
+            "pcm_sha256": pcm.hexdigest(),
+            # Level of the mix before encoding. Integer formats clip at full scale; FLOAT keeps
+            # the values, so `clipped_samples` then counts samples a player would clip.
+            "peak": peak,
+            "clipped_samples": clipped,
+        },
     )
     return {
         "filename": final.name,

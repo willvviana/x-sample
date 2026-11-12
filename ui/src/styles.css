@@ -1184,3 +1184,15 @@ select {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.export-verdict {
+  flex-basis: 100%;
+  margin: 0.25rem 0;
+}
+.export-verdict p,
+.export-verdict ul {
+  margin: 0.1rem 0;
+}
+.export-verdict .verdict-bad {
+  font-weight: 600;
+}

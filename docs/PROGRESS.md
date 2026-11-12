@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4h** (`4ca9d13`). In progress: **S4k**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4k** (`93afbf6`). In progress: **S4i, S4j**.
 - `main` and tags untouched (only `v0.1.0` exists).
 - **24-hour sprint** (owner directive): started 2026-11-12 08:10 local, deadline 2026-11-13 08:10.
   Order: S4k, S4i, S4j, open issues; genuine separation (only with locally available licensed
@@ -21,6 +21,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4f | 28adbf8 | Mute/solo/gain controls, ordered change queue, preview clipping report (`docs/SEPARATION_S4F_PLAN.md`) |
 | S4g | 0aa3875 | Provenance and license badges + details drawer per stem (`docs/SEPARATION_S4G_PLAN.md`) |
 | S4h | 4ca9d13 | Stem Remove (refused with usage while in use, manifest only) and Verify (`docs/SEPARATION_S4H_PLAN.md`) |
+| S4k | 93afbf6 | Linked clips (manifest format 5, ADR-0023): linked move, trim, split, unlink (`docs/SEPARATION_S4K_PLAN.md`) |
 
 ## S4e (as built, pushed)
 
