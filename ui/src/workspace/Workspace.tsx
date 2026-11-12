@@ -22,6 +22,7 @@ import type { MixPatch } from "./mixer";
 import { TrackList } from "./TracksPanel";
 import { usePlayback } from "./playback";
 import { previewWindow } from "./previewWindow";
+import { stepLabel } from "./undoLabels";
 import { clamp, formatDuration } from "./time";
 
 interface Props {
@@ -397,6 +398,32 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 aria-describedby={unusable.length > 0 ? "play-blocked" : undefined}
               >
                 {playback.playing ? "Pause" : preparing ? "Preparing… (cancel)" : "Play"}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={!project.undo.can_undo}
+                onClick={() => {
+                  setSelection(undefined);
+                  void apply(() => client.undo());
+                }}
+                title={stepLabel("Undo", project.undo.undo_label)}
+                data-testid="undo"
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={!project.undo.can_redo}
+                onClick={() => {
+                  setSelection(undefined);
+                  void apply(() => client.redo());
+                }}
+                title={stepLabel("Redo", project.undo.redo_label)}
+                data-testid="redo"
+              >
+                Redo
               </button>
               <button
                 type="button"

@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **S4k** (`93afbf6`). In progress: **S4i, S4j**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **S4i/S4j** (`604d4d9`). In progress: **undo/redo (ADR-0024)**.
 - `main` and tags untouched (only `v0.1.0` exists).
 - **24-hour sprint** (owner directive): started 2026-11-12 08:10 local, deadline 2026-11-13 08:10.
   Order: S4k, S4i, S4j, open issues; genuine separation (only with locally available licensed
@@ -22,6 +22,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4g | 0aa3875 | Provenance and license badges + details drawer per stem (`docs/SEPARATION_S4G_PLAN.md`) |
 | S4h | 4ca9d13 | Stem Remove (refused with usage while in use, manifest only) and Verify (`docs/SEPARATION_S4H_PLAN.md`) |
 | S4k | 93afbf6 | Linked clips (manifest format 5, ADR-0023): linked move, trim, split, unlink (`docs/SEPARATION_S4K_PLAN.md`) |
+| S4i, S4j | 604d4d9 | Export publishing check, export clipping warning, preview limit notice (`docs/SEPARATION_S4IJ_PLAN.md`) |
 
 ## S4e (as built, pushed)
 
@@ -58,3 +59,15 @@ Mute wins over solo (engine rule, documented, not changed). Engine render 16 tra
 ## Next action
 
 S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
+
+## Undo and redo (ADR-0024, as built)
+
+- Engine: `project/undo.py`; `ProjectService.edit` records the editable state (name, tracks, clips,
+  samples, analysis corrections) before each change; `POST /api/project/undo|redo`; `ProjectView.undo`.
+  Stacks (100 steps, fader moves of one track merged) are kept in `project.json.undo`, tied to the
+  manifest revision; a missing or stale file means empty stacks. Sources and files are never touched.
+- UI: Undo and Redo buttons next to Play; the step is the button's tooltip.
+- Tests: `engine/tests/test_undo.py` (24: every edit kind undone and redone with identical state and
+  bit-identical mix, order, redo cleared by a new edit, merging, bound, reopen, stale files, a step
+  that needs a removed source refused and dropped, API); `ui/tests/e2e/separation-undo.spec.ts` (2).
+- Not built: named project versions; keyboard shortcuts; undo of source removal.

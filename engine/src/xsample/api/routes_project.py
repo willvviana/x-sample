@@ -93,6 +93,14 @@ def build_router(state: EngineState) -> APIRouter:
     def save_project() -> ProjectView:
         return svc.save()
 
+    @api.post("/project/undo", response_model=ProjectView, tags=["editing"])
+    def undo() -> ProjectView:
+        return svc.undo()
+
+    @api.post("/project/redo", response_model=ProjectView, tags=["editing"])
+    def redo() -> ProjectView:
+        return svc.redo()
+
     @api.patch("/project", response_model=ProjectView, tags=["projects"])
     def rename_project(req: schemas.ProjectPatch) -> ProjectView:
         return svc.rename(req.name)

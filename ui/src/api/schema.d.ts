@@ -246,6 +246,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Undo */
+    post: operations["undo_api_project_undo_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/redo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Redo */
+    post: operations["redo_api_project_redo_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/verify": {
     parameters: {
       query?: never;
@@ -1944,6 +1978,13 @@ export interface components {
       length_samples: number;
       /** Issues */
       issues: string[];
+      /**
+       * @default {
+       *       "can_undo": false,
+       *       "can_redo": false
+       *     }
+       */
+      undo: components["schemas"]["UndoView"];
     };
     /** PromotionOut */
     PromotionOut: {
@@ -2593,6 +2634,26 @@ export interface components {
       /** Reason */
       reason: string;
     };
+    /**
+     * UndoView
+     * @description What undo and redo would do now. Labels are operation names from the edit log.
+     */
+    UndoView: {
+      /**
+       * Can Undo
+       * @default false
+       */
+      can_undo: boolean;
+      /** Undo Label */
+      undo_label?: string | null;
+      /**
+       * Can Redo
+       * @default false
+       */
+      can_redo: boolean;
+      /** Redo Label */
+      redo_label?: string | null;
+    };
     /** ValidationError */
     ValidationError: {
       /** Location */
@@ -3078,6 +3139,46 @@ export interface operations {
     };
   };
   save_project_api_project_save_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+    };
+  };
+  undo_api_project_undo_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+    };
+  };
+  redo_api_project_redo_post: {
     parameters: {
       query?: never;
       header?: never;

@@ -24,6 +24,15 @@ class SourceView(Source):
     status: Literal["ok", "needs_rebuild", "missing_original", "damaged"]
 
 
+class UndoView(BaseModel):
+    """What undo and redo would do now. Labels are operation names from the edit log."""
+
+    can_undo: bool = False
+    undo_label: str | None = None
+    can_redo: bool = False
+    redo_label: str | None = None
+
+
 class ProjectView(BaseModel):
     path: str
     recovered_from_backup: bool
@@ -41,6 +50,7 @@ class ProjectView(BaseModel):
     exports: list[ExportRecord]
     length_samples: int
     issues: list[str]
+    undo: UndoView = UndoView()
 
 
 def source_status(
@@ -62,7 +72,9 @@ def source_status(
     return "ok"
 
 
-def build_view(root: Path, project: Project, recovered: bool) -> ProjectView:
+def build_view(
+    root: Path, project: Project, recovered: bool, undo: UndoView | None = None
+) -> ProjectView:
     sources = [SourceView(**s.model_dump(), status=source_status(root, s)) for s in project.sources]
     issues = []
     if recovered:
@@ -94,7 +106,8 @@ def build_view(root: Path, project: Project, recovered: bool) -> ProjectView:
         exports=project.exports,
         length_samples=max((c.timeline_end for c in project.clips), default=0),
         issues=issues,
+        undo=undo or UndoView(),
     )
 
 
-__all__ = ["ProjectView", "SourceView", "build_view", "layout"]
+__all__ = ["ProjectView", "SourceView", "UndoView", "build_view", "layout"]

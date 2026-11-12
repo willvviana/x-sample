@@ -319,6 +319,15 @@ Template:
 - Compatibility: `FORMAT_VERSION` becomes 5. The field is additive: format 1-4 manifests load unchanged with no links, are not rewritten on open, and are written as 5 on the next edit with the previous manifest kept as `.bak`. Engines that know format 4 refuse format 5 with the existing "newer X-Sample" message. A malformed `link_id` fails validation; the existing announced `.bak` recovery applies. Sources and audio files are never touched. Backups carry links because they carry the manifest.
 - Consequences: existing clips behave exactly as before. Stem groups shown in the UI stay derived from the parent source; the link is only what editing uses.
 
+## ADR-0024 — Undo and redo as restored editable state, kept beside the manifest
+- Status: Accepted (roadmap item [V], sprint authorization 2026-11-12); implemented.
+- Date: 2026-11-12
+- Context: Edits were logged in `history` but could not be reversed. The roadmap asks for undo/redo of every edit kind across save and reopen, restoring the previous state exactly.
+- Decision: Every `ProjectService.edit` that changes the editable state (project name, tracks, clips, samples, analysis corrections) pushes the state before it on an undo stack (100 steps; consecutive fader updates of one track are one step). `POST /api/project/undo` and `/redo` restore a stored state as a new, logged edit (`history.undo`, `history.redo`) through the same validation and atomic save as any edit. Sources, audio files, export records and the edit log are never part of a step, so undo cannot remove audio: undoing an import removes its track and clip and keeps the source. A step whose state no longer validates (a clip of a stem that was removed since) is refused with a 409, dropped, and changes nothing. The stacks are written to `project.json.undo` after each save, tagged with the project id and manifest revision; a missing, unreadable or mismatched file means empty stacks, never an error. No manifest change (format 5 stays).
+- Consequences: undo works across save, reopen and backup/restore (the file is inside the project folder). Restoring a manifest from `.bak` or editing with an older engine invalidates the stacks, which is the safe outcome.
+- Not included: named project versions; undo of source removal (the source would have to come back); undo of exports (files are never deleted).
+- Alternatives considered: inverse operations per edit kind (more code and one more place to get linked edits wrong; the state is small); stacks inside the manifest (a format step for advisory data).
+
 ## Backlog (decisions not yet made)
 - Desktop packaging: Tauri vs Electron vs browser-only.
 - Specific models per feature (separation, transcription, voice conversion, generation) and their licenses.

@@ -28,7 +28,8 @@ from xsample.project.store import (
     ProjectNotFoundError,
     now_iso,
 )
-from xsample.project.view import ProjectView, build_view, source_status
+from xsample.project.undo import StaleStep, UndoStacks
+from xsample.project.view import ProjectView, UndoView, build_view, source_status
 
 log = logging.getLogger("xsample.project")
 T = TypeVar("T")
@@ -65,6 +66,7 @@ class ProjectService:
         self._project: Project | None = None
         self._recovered = False
         self._file_lock: ProjectLock | None = None
+        self._undo = UndoStacks()
 
     # --- lifecycle ------------------------------------------------------------------------
 
@@ -102,6 +104,7 @@ class ProjectService:
             raise
         self._root, self._project = root.resolve(), loaded.project
         self._recovered, self._file_lock = loaded.recovered_from_backup, file_lock
+        self._undo.load(self._root, loaded.project)
         self._remember(self._root, loaded.project.name)
         self._recover_separations()
         return self.view_required()
@@ -114,6 +117,7 @@ class ProjectService:
                 self._file_lock.release()
             self._root = self._project = self._file_lock = None
             self._recovered = False
+            self._undo = UndoStacks()
 
     @property
     def is_open(self) -> bool:
@@ -133,7 +137,13 @@ class ProjectService:
         with self._lock:
             if self._root is None or self._project is None:
                 return None
-            return build_view(self._root, self._project, self._recovered)
+            undo = UndoView(
+                can_undo=bool(self._undo.undo),
+                undo_label=self._undo.undo[-1].label if self._undo.undo else None,
+                can_redo=bool(self._undo.redo),
+                redo_label=self._undo.redo[-1].label if self._undo.redo else None,
+            )
+            return build_view(self._root, self._project, self._recovered, undo)
 
     def view_required(self) -> ProjectView:
         view = self.view()
@@ -150,9 +160,42 @@ class ProjectService:
             candidate = current.model_copy(deep=True)
             result = change(candidate)
             store.save_project(root, candidate)
+            # Recorded only once the edit is on disk; the stacks follow the manifest revision.
+            self._undo.record(current, candidate)
+            self._undo.save(root, candidate)
             self._project = candidate
             self._recovered = False
             return result
+
+    def undo(self) -> ProjectView:
+        return self._step("undo")
+
+    def redo(self) -> ProjectView:
+        return self._step("redo")
+
+    def _step(self, direction: str) -> ProjectView:
+        """Restore the editable state before (undo) or after (redo) one edit, as a new edit.
+
+        Sources and files are untouched. A step whose state no longer fits the project (its
+        source was removed since) is refused, dropped and nothing changes."""
+        with self._lock:
+            root, current = self._current()
+            try:
+                candidate, step = self._undo.step(current, direction)
+            except LookupError as exc:
+                raise ProjectError(f"Nothing to {direction}") from exc
+            except StaleStep as exc:
+                self._undo.drop(direction)
+                self._undo.save(root, current)
+                done = "undone" if direction == "undo" else "redone"
+                raise ConflictError(f"That step can no longer be {done}: {exc}") from exc
+            ops.log(candidate, f"history.{direction}", step=step.label)
+            store.save_project(root, candidate)
+            self._undo.commit(current, step, direction)
+            self._undo.save(root, candidate)
+            self._project = candidate
+            self._recovered = False
+            return self.view_required()
 
     def save(self) -> ProjectView:
         self.edit(lambda p: None)

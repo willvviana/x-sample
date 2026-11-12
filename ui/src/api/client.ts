@@ -118,6 +118,13 @@ export class EngineClient {
   closeProject(): Promise<void> {
     return this.post("/api/project/close");
   }
+  /** Restore the editable state before the last edit (sources and files are untouched). */
+  undo(): Promise<ProjectView> {
+    return this.post("/api/project/undo");
+  }
+  redo(): Promise<ProjectView> {
+    return this.post("/api/project/redo");
+  }
   saveProject(): Promise<ProjectView> {
     return this.post("/api/project/save");
   }
