@@ -19,6 +19,7 @@ from collections.abc import Callable
 
 import numpy as np
 
+from xsample.separation import htdemucs
 from xsample.separation.engine import Audio, Separator, SeparatorInfo
 from xsample.separation.registry import SeparatorRegistry
 from xsample.separation.rights import no_weights
@@ -80,11 +81,14 @@ class MidSideSeparator:
 
 
 def default_registry() -> SeparatorRegistry:
-    """Every separator this build knows. Only test doubles exist until a model is approved."""
+    """Every separator this build knows: test doubles, plus research models when enabled."""
     registry = SeparatorRegistry()
     for model_id in (MID_SIDE_ID, SLOW_ID, CRASH_ID, BAD_SHAPE_ID, NAN_ID):
         proto = MidSideSeparator(model_id=model_id)
         registry.register(proto.info, _factory(model_id))
+    if htdemucs.research_models_enabled():
+        # Research evaluation only, and only when asked for: never part of the product.
+        registry.register(htdemucs.info(), htdemucs.HTDemucsSeparator)
     return registry
 
 

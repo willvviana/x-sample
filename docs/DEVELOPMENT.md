@@ -265,6 +265,10 @@ A change is done when all of these pass:
 Also:
 - **Network:** tests never use the network. `netguard` blocks non-loopback sockets, and
   Playwright aborts non-local requests.
+- **Research models:** HTDemucs is registered only when `XSAMPLE_RESEARCH_MODELS=1` is set and
+  only for the `research_eval` purpose; `uv run pytest -m research` needs the export installed
+  locally (`tools/export_htdemucs.py`, `tools/install_htdemucs.py`). It is never a product
+  model and its stems are never publishable (`docs/SEPARATION_EVAL_PROTOCOL.md`).
 - **Request timing (development and tests only):** `xsample serve --timing-log FILE` writes one
   JSON line per request (route template, status, duration, project-lock wait, named phases) and
   one per long lock hold. The e2e engines write `ui/timing-logs/engine-<port>.jsonl`; the

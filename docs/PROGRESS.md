@@ -181,3 +181,21 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
 - **Owner decision 2026-11-13:** assets A1 to A3 approved; HTDemucs authorized for research-only
   local evaluation, with no publishing or distribution of derived outputs
   (`docs/SEPARATION_EVAL_PROTOCOL.md`).
+
+## HTDemucs research-only evaluation (2026-11-13, not committed)
+
+- Pushed before it: `72796fc` (request timing, metrics, protocol); `origin/dev/v0.2.0` = HEAD.
+- Assets verified and fetched: checkpoint (SHA-256 prefix in its name), hash-locked export venv
+  (38 packages, deleted after the export), BabySlakh with stems (MD5 from Zenodo). Outside Git.
+- Built: `separation/htdemucs.py` (research-only separator, pinned ONNX, NumPy STFT, DirectML
+  only after a strict profiled parity check, CPU fallback with the reason), adapter options
+  (memory pattern, CPU arena, session config), `tools/export_htdemucs.py`,
+  `tools/install_htdemucs.py`, `tools/eval_htdemucs.py`, `tests/test_htdemucs.py` (7 always,
+  4 with `-m research`).
+- Results and limitations: `docs/EVALUATION.md`. In short: CPU matches PyTorch (≥ 70 dB) at
+  0.47× real time in 2.7 GiB; DirectML is wrong with graph fusion and correct without it
+  (0.125×, 2.5 GiB VRAM); BabySlakh quality set SDR median drums 10.7, bass 4.8, other 9.2 dB
+  (16 kHz MIDI renders, no vocals: not real-recording evidence); the zero-lag criterion is not
+  met on 7 of 14 bass stems (1 to 3 samples).
+- The model is not a product model: registered only with `XSAMPLE_RESEARCH_MODELS=1`, allowed
+  only for `research_eval`, refused for `local_edit` and `publishing`.

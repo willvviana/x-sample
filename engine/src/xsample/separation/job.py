@@ -340,7 +340,10 @@ def run_separation(
                     "id": info.id,
                     "version": info.version,
                     "identity": info.identity,
-                    "backend": info.backend,
+                    # Read after the run: a model may fall back to CPU when a GPU backend does
+                    # not verify, and its report says why.
+                    "backend": separator.info.backend,
+                    "backend_report": getattr(separator, "backend_report", None),
                     "license_clearance": info.license.clearance,
                 },
                 # Staged output is disposable: the caller must copy or promote it into the

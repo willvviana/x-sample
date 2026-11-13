@@ -1,6 +1,7 @@
 # HTDemucs research-only evaluation: licenses, assets and protocol (2026-11-13)
 
-Status: **assets A1, A2 and A3 approved by the owner on 2026-11-13; evaluation in progress.**
+Status: **assets A1, A2 and A3 approved by the owner on 2026-11-13; evaluation done the same
+day. Results: `docs/EVALUATION.md`, section "HTDemucs research-only evaluation".**
 
 **Owner decision (2026-11-13):** HTDemucs (`htdemucs`, checkpoint `955717e8`) is authorized for
 research-only local evaluation (`research_eval`). The decision does not authorize commercial

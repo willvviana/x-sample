@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -101,10 +102,27 @@ class OnnxAdapter:
         pass
 
     def create_session(
-        self, model: bytes, *, strict: bool = True, profile: bool = False
+        self,
+        model: bytes,
+        *,
+        strict: bool = True,
+        profile: bool = False,
+        mem_pattern: bool = True,
+        mem_arena: bool = True,
+        session_config: Mapping[str, str] | None = None,
     ) -> Session:
         options = ort.SessionOptions()
         options.log_severity_level = 3
+        # Large fixed-shape graphs commit far more than they touch, and the worker's Job Object
+        # limits committed memory. HTDemucs on CPU commits 5.4 GiB by default, 4.1 GiB without
+        # the pre-planned pattern (same speed) and 3.1 GiB without the arena too (about 10%
+        # slower).
+        if not mem_pattern:
+            options.enable_mem_pattern = False
+        if not mem_arena:
+            options.enable_cpu_mem_arena = False
+        for key, value in (session_config or {}).items():
+            options.add_session_config_entry(key, value)
         self.configure(options, strict)
         profile_dir: Path | None = None
         if profile:
@@ -153,7 +171,14 @@ class VulkanAdapter(OnnxAdapter):
     backend = BackendId.VULKAN
 
     def create_session(
-        self, model: bytes, *, strict: bool = True, profile: bool = False
+        self,
+        model: bytes,
+        *,
+        strict: bool = True,
+        profile: bool = False,
+        mem_pattern: bool = True,
+        mem_arena: bool = True,
+        session_config: Mapping[str, str] | None = None,
     ) -> Session:
         raise BackendUnsupportedError(
             "vulkan: no Vulkan model runner is registered; Vulkan support is detected, "

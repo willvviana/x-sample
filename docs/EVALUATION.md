@@ -562,3 +562,116 @@ validation. The key target (≥ 0.80) is likewise not met on GuitarSet p03 (0.47
   agreed with whole-sequence inference on only 96.4 % of frames; 16384-frame chunks with
   2048 frames of context agreed on 99.65 %. Pieces up to 25 min run whole (as the research
   implementation does); one 20480-frame run commits ~215 MiB (76 MiB per 10 min).
+
+## HTDemucs research-only evaluation, 2026-11-13
+
+Protocol, license findings and the owner's research-only decision:
+`docs/SEPARATION_EVAL_PROTOCOL.md`. Model: `htdemucs` (checkpoint `955717e8`), network exported
+to ONNX (`tools/export_htdemucs.py`), STFT and inverse STFT in NumPy. Tool:
+`tools/eval_htdemucs.py`. Reference machine: Ryzen 7 3700X, RX 5700 XT, 23.9 GiB RAM.
+
+**Research only.** The weights have no license grant. Nothing here authorizes editing with,
+publishing or distributing these stems; the engine refuses both purposes for this model.
+
+### Correctness
+
+| Check | Result | Threshold | |
+|---|---|---|---|
+| ONNX on CPU vs PyTorch (complete upstream forward, one generated 7.8 s segment) | 86.7 / 87.1 / 88.1 / 70.6 dB (drums, bass, other, vocals) | ≥ 40 dB | pass |
+| Determinism on CPU (two runs) | bit-identical | identical | pass |
+| DirectML, default session (fused graph), strict | runs without error, **output wrong**: −85 dB vs CPU, values in the thousands | ≥ 40 dB | **fail** |
+| DirectML with `ep.dml.disable_graph_fusion=1`, strict, profiled | 70.3 dB vs CPU (worst stem); 1,246 kernel events, none outside DirectML; repeatable | ≥ 40 dB, no stray node | pass |
+| Re-sum error ‖mix − Σ stems‖/‖mix‖ | −32.4 dB generated audio; BabySlakh median −31.6 dB, worst −26.2 dB | ≤ −20 dB | pass |
+| Output length = input length | every run | equal | pass |
+
+DirectML is therefore usable only with graph fusion off, and only behind the separator's own
+gate: the first audible segment runs strict and profiled on DirectML and again on CPU; DirectML
+is kept only at ≥ 40 dB with no stray node, otherwise the run continues on CPU and the job
+result says why (`model.backend_report`). An available backend proved nothing here: the
+default DirectML session loaded, ran and returned finite numbers that were wrong.
+
+### Speed and memory
+
+| | CPU | DirectML (fusion off) |
+|---|---|---|
+| One 7.8 s segment (STFT included) | 2.5 to 2.6 s | 0.55 s |
+| 10 minutes of generated audio, wall | 282 s (real-time factor 0.47) | 75 s (0.125), including a 7.8 s one-off verification |
+| 1 minute, wall | 28 s (0.47) | 12 s (0.21) |
+| Worker peak committed memory (Job Object) | 2.7 GiB | 3.5 GiB (the one-off CPU verification is the peak) |
+| Process peak RSS, 1 min → 10 min | 3,222 → 3,224 MiB (+0.1%) | 3,170 → 3,259 MiB (+2.8%) |
+| Peak dedicated VRAM, 1 min → 10 min | n/a | 2,514 → 2,514 MiB |
+
+- Budgets: 4 GiB per worker and 6.5 GiB VRAM are met; memory does not grow with duration (limit
+  +10%).
+- **With ONNX Runtime's default CPU memory settings the worker was killed at its 4 GiB limit**
+  (5.4 GiB committed). The model is opened with the memory pattern and the CPU arena off:
+  3.1 GiB committed, about 10% slower per segment. The CPU numbers above are with that setting.
+- BabySlakh quality set on CPU: 62.3 min of audio in 29.6 min (0.46 to 0.50 per track).
+
+### Cancellation, timeout, recovery (real worker process, `pytest -m research`)
+
+- Cancel at 20% progress with a 6 s grace period: the worker stopped by itself at the next
+  segment boundary in 2.9 s; state `cancelled`, no result, staging folder gone.
+- With the 1 s grace period of the test settings the worker did not reach a boundary in time
+  and was force-killed (1.1 s); the engine removed the leftovers. **A CPU segment takes about
+  2.5 s and the default grace is 3 s: cooperative cancellation is not guaranteed on CPU.**
+- Timeout (8 s forced): worker killed, job `failed` with "timed out", staging folder gone. A new
+  job on the same project then succeeds.
+- `local_edit` and `publishing` requests for this model fail in the worker with the license
+  reason. Every stem's provenance carries the license snapshot that blocks publishing.
+
+### BabySlakh (16 kHz, mono, MIDI-rendered, no vocals): NOT evidence for real recordings
+
+Metric: NumPy SDR and SI-SDR (`xsample.separation.metrics`), **not** museval BSS-Eval and not
+comparable to published numbers. The model input is the sum of the reference stems, resampled
+to 44.1 kHz and duplicated to stereo: band-limited at 8 kHz, dual mono, synthetic instruments,
+all outside the model's training conditions. HTDemucs's 800 extra training songs are
+undisclosed, so "unseen by the model" cannot be proven. Stems are mapped as drums
+(`is_drum`), bass (`inst_class: Bass`) and other (everything else); there is no vocal
+reference. The sum of the stems matches `mix.wav` at −50 dB or better; the resampling round
+trip alone scores ≥ 40 dB on every reference.
+
+Development set (Track00001 to 00005, DirectML; used to choose overlap):
+
+| Overlap | drums SDR | bass SDR | other SDR | time |
+|---|---|---|---|---|
+| 0.25 | 10.06 | 7.11 | 10.41 | 1.0× |
+| 0.50 | 10.25 | 7.27 | 10.56 | 1.45× |
+
+Chosen and frozen: overlap 0.25 (upstream default). CPU and DirectML gave the same
+development numbers to two decimals before a parser fix; after it only DirectML was rerun.
+
+Quality set (Track00006 to 00020, CPU, overlap 0.25, run once):
+
+| Stem | Tracks | SDR median | SDR worst | SI-SDR median | SI-SDR worst | Median of 1 s windows | Mix as the estimate (SDR median) |
+|---|---|---|---|---|---|---|---|
+| drums | 15 | 10.68 | 2.73 (Track00019) | 10.30 | 1.91 | 11.06 | −7.56 |
+| bass | 14 | **4.79** | **−0.50** (Track00019) | 3.04 | −19.06 | 5.87 | −6.06 |
+| other | 15 | 9.22 | 3.44 (Track00010) | 8.77 | 2.53 | 10.10 | 3.36 |
+
+- Bass is the weak stem: 5 of 14 tracks are below 3 dB (0.09, 0.36, 0.05, 2.63, −0.50) and four
+  are above 10 dB. Track00017 has a silent bass reference and is not scored for bass.
+- Vocals output (no vocal exists in the data), energy relative to the mix: median −36.5 dB,
+  worst −12.3 dB. In the worst track a clearly audible part of the instruments is put in
+  "vocals".
+- **Timing alignment (criterion: 0 samples on every stem): not met.** 37 of 44 scored stems
+  are at 0. Seven bass stems are off by −1, −1, −1, −1, +1, +2 and +3 samples at 44.1 kHz
+  (at most 68 µs); drums and other are at 0 on every track. Six of the seven are stems with
+  SDR below 5.5 dB, where the correlation peak of a low-frequency estimate is broad, but one
+  has SDR 12.3 dB, so this is not only measurement noise. Not explained further.
+- Segment joins (criterion: largest step at a join ≤ 99th percentile of the stem's steps):
+  exceeded in 20 of 60 stems (largest ratio 2.35). The criterion is uninformative as written:
+  control points half a hop away from every join exceed it in 21 of 60 (largest 2.91). Joins
+  do not stand out from the control; no join artifact was shown, and none was ruled out by
+  listening.
+- Dual-mono input: the two output channels differ by up to −21.4 dB of a stem's energy.
+- Upstream's inverse STFT attenuates the first and last 1,536 samples (35 ms) of each segment's
+  spectrogram branch; reproduced exactly. Overlap-add hides it inside a file, not in the first
+  35 ms of a file.
+
+### What was not measured
+
+- Real recordings, 44.1 kHz stereo material, vocals, lead/backing vocals: nothing.
+- Listening tests: none. Artifacts are described only by the numbers above.
+- museval BSS-Eval; `htdemucs_ft`; shifts; other models for comparison.
+- DirectML on any other GPU or driver. The fused-graph failure may be specific to this one.
