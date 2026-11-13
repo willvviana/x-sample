@@ -182,7 +182,7 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
   local evaluation, with no publishing or distribution of derived outputs
   (`docs/SEPARATION_EVAL_PROTOCOL.md`).
 
-## HTDemucs research-only evaluation (2026-11-13, not committed)
+## HTDemucs research-only evaluation (2026-11-13)
 
 - Pushed before it: `72796fc` (request timing, metrics, protocol); `origin/dev/v0.2.0` = HEAD.
 - Assets verified and fetched: checkpoint (SHA-256 prefix in its name), hash-locked export venv
@@ -199,3 +199,6 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
   met on 7 of 14 bass stems (1 to 3 samples).
 - The model is not a product model: registered only with `XSAMPLE_RESEARCH_MODELS=1`, allowed
   only for `research_eval`, refused for `local_edit` and `publishing`.
+- Gate: working tree pytest 680, gpu 12, research 4, ruff, mypy, `npm run check`, e2e 210; clean
+  offline clone of the staged tree passed (its first run was cut off by the session ending and
+  was rerun). Committed as `155c01a` with the owner's approval.
