@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **release sheets (requirement 14 first slice)**. Open: two unexplained e2e stalls (see the gate sections).
+- Branch: `dev/v0.2.0`. Last pushed milestone: **command interpreter** (`e65844e`). Committed locally, **not pushed** (no connection to GitHub on 2026-11-13): **release sheets** (`a922cda`). Open: two unexplained e2e stalls (see the gate sections).
 - `main` and tags untouched (only `v0.1.0` exists).
 - **24-hour sprint** (owner directive): started 2026-11-12 08:10 local, deadline 2026-11-13 08:10.
   Order: S4k, S4i, S4j, open issues; genuine separation (only with locally available licensed
