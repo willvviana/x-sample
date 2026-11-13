@@ -153,3 +153,31 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
   drive is changed by the release-sheet work.
 - Proposed next step (not done): log request duration and time spent waiting for the project lock
   in the engine under e2e, so the next occurrence says where the 5 s went.
+
+## Request timing and separation-evaluation preparation (2026-11-13)
+
+- **Push still pending:** `a922cda` and `b204dcc` are local only. The machine had IPv6 only
+  (the Wi-Fi adapter had a self-assigned IPv4 address) and GitHub has no IPv6.
+- **Request timing (`xsample.timing`, development and tests only):** `--timing-log FILE` writes
+  one JSON line per request (route template, status, duration, project-lock wait, phases of
+  placement and manifest save) and one per lock hold of 250 ms or more. Off by default; no path,
+  query, token or body is logged. The e2e engines write `ui/timing-logs/`. No test timeout was
+  changed. Tests: `engine/tests/test_timing.py` (4).
+- **Gate with it on the working tree:** pytest 664, gpu 11, mypy, `npm run check`, e2e 210,
+  separation x3 309 of 309: pass. Ruff passes. The 9 metric tests below were added after this
+  run and pass on their own.
+- **The stall did not recur**, so it is still unexplained. In 21,916 timed requests on the
+  separation engine the slowest was 284 ms, the slowest placement 46 ms and the longest lock
+  wait 18 ms. One observation, not a cause: the manifest write (with fsync) is usually about
+  2 ms but reached 46 to 179 ms a few times. The next 5 s stall will have its line in the log.
+- **HTDemucs research-only evaluation prepared:** `docs/SEPARATION_EVAL_PROTOCOL.md` (licenses
+  re-read, exact assets and sizes, BabySlakh protocol). Nothing downloaded; approval pending.
+  Publishing stays blocked for these stems.
+- **Metrics ready for it:** `xsample.separation.metrics` (SDR, SI-SDR, windowed median, lag),
+  `engine/tests/test_separation_metrics.py` (9).
+- **Clean offline clone of this change (staged patch over `b204dcc`): passed on the first run**
+  (pytest 665 + 8 skipped without models, gpu 8 + 3 skipped, ruff, mypy, `npm run check`,
+  e2e 210, M1 to M11 with M3/M8 skipped without a state backup).
+- **Owner decision 2026-11-13:** assets A1 to A3 approved; HTDemucs authorized for research-only
+  local evaluation, with no publishing or distribution of derived outputs
+  (`docs/SEPARATION_EVAL_PROTOCOL.md`).

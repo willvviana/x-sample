@@ -7,17 +7,17 @@ import logging
 import platform
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import psutil
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from xsample import __version__
+from xsample import __version__, timing
 from xsample.api import schemas
 from xsample.api.routes_analysis import build_analysis_router
 from xsample.api.routes_assistant import build_assistant_router
@@ -339,6 +339,23 @@ def create_app(settings: EngineSettings) -> FastAPI:
         return JSONResponse(status_code=exc.status, content={"detail": str(exc)})
 
     app.middleware("http")(make_guard(settings))
+
+    if settings.timing_log is not None:
+        timing.enable(settings.timing_log)
+
+        # Added last, so it is outermost and its time includes the guard.
+        @app.middleware("http")
+        async def timed(
+            request: Request, call_next: Callable[[Request], Awaitable[Response]]
+        ) -> Response:
+            with timing.request(request.method) as info:
+                try:
+                    response = await call_next(request)
+                finally:
+                    # The template, never the path: paths carry file names and ids.
+                    info["route"] = getattr(request.scope.get("route"), "path", None)
+                info["status"] = response.status_code
+                return response
 
     @app.get("/api/health", response_model=schemas.Health, tags=["system"])
     def health() -> schemas.Health:

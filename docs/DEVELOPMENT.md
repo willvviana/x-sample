@@ -265,6 +265,11 @@ A change is done when all of these pass:
 Also:
 - **Network:** tests never use the network. `netguard` blocks non-loopback sockets, and
   Playwright aborts non-local requests.
+- **Request timing (development and tests only):** `xsample serve --timing-log FILE` writes one
+  JSON line per request (route template, status, duration, project-lock wait, named phases) and
+  one per long lock hold. The e2e engines write `ui/timing-logs/engine-<port>.jsonl`; the
+  previous run is kept as `.prev`. When an e2e step times out, read the lines around its time
+  before anything else. Never raise a test timeout to make such a failure go away.
 - **GPU tests** run strict, verify placement and the physical adapter, compare against NumPy
   and CPU, and record metrics to `engine/test-reports/`.
 - **Long audio** is chunked: memory must not grow with duration (10-minute tests on CPU and

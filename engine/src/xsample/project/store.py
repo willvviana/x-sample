@@ -16,7 +16,7 @@ from pathlib import Path
 import psutil
 from pydantic import ValidationError
 
-from xsample import __version__
+from xsample import __version__, timing
 from xsample.project import layout
 from xsample.project.model import FORMAT_VERSION, Project
 
@@ -95,22 +95,24 @@ def sanitize_name(name: str) -> str:
 
 def save_project(root: Path, project: Project) -> None:
     """Validate, then write project.json atomically, keeping the previous one as .bak."""
-    Project.model_validate(project.model_dump())  # never persist an inconsistent manifest
-    project.format_version = FORMAT_VERSION  # older manifests are upgraded on write
-    project.revision += 1
-    project.modified_at = now_iso()
-    data = project.model_dump_json(indent=2)
+    with timing.span("manifest.validate"):
+        Project.model_validate(project.model_dump())  # never persist an inconsistent manifest
+        project.format_version = FORMAT_VERSION  # older manifests are upgraded on write
+        project.revision += 1
+        project.modified_at = now_iso()
+        data = project.model_dump_json(indent=2)
     manifest = root / layout.MANIFEST
     tmp = root / (layout.MANIFEST + ".tmp")
-    with tmp.open("w", encoding="utf-8") as handle:
+    with timing.span("manifest.write"), tmp.open("w", encoding="utf-8") as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
-    if manifest.exists():
-        backup_tmp = root / (layout.BACKUP + ".tmp")
-        shutil.copyfile(manifest, backup_tmp)
-        os.replace(backup_tmp, root / layout.BACKUP)
-    os.replace(tmp, manifest)
+    with timing.span("manifest.replace"):
+        if manifest.exists():
+            backup_tmp = root / (layout.BACKUP + ".tmp")
+            shutil.copyfile(manifest, backup_tmp)
+            os.replace(backup_tmp, root / layout.BACKUP)
+        os.replace(tmp, manifest)
 
 
 def _parse(path: Path) -> Project:

@@ -43,6 +43,7 @@ def _serve(args: argparse.Namespace) -> int:
         enable_test_separators=args.enable_test_separators,
         block_network_in_workers=not args.allow_worker_network,
         chord_engine=args.chord_engine,
+        timing_log=Path(args.timing_log) if args.timing_log else None,
     )
     app = create_app(settings)
 
@@ -106,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--enable-test-tasks", action="store_true", help=argparse.SUPPRESS)
     serve.add_argument("--enable-test-separators", action="store_true", help=argparse.SUPPRESS)
     serve.add_argument("--allow-worker-network", action="store_true", help=argparse.SUPPRESS)
+    serve.add_argument("--timing-log", default=None, help=argparse.SUPPRESS)
     serve.add_argument("--log-level", default="info", choices=["debug", "info", "warning"])
     serve.set_defaults(func=_serve)
 

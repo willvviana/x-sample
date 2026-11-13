@@ -42,6 +42,8 @@ class EngineSettings:
     ui_dist: Path | None = None
     extra_origins: tuple[str, ...] = DEV_UI_ORIGINS
     enable_test_tasks: bool = False
+    # Development/test diagnostics: one JSON line per request (xsample.timing). Off when None.
+    timing_log: Path | None = None
     # Test separators (mid/side split, fault models) are not separation. They stay out of
     # model listings and are refused by the API unless this development/test switch is on.
     enable_test_separators: bool = False

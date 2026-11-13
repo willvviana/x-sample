@@ -7,7 +7,9 @@ export const SEPARATION_PORT = 8767;
 export const E2E_TOKEN = "e2e-token-not-secret-0123456789abcdef";
 
 const engine = (port: number, dataDir: string, flags: string) =>
-  `uv run --project ../engine python -m xsample.cli serve --port ${String(port)} --ui-dist dist --data-dir ${dataDir} --projects-dir ${dataDir}/projects ${flags} --log-level warning`;
+  // --timing-log: per-request durations and project-lock waits (engine xsample.timing), kept
+  // outside the data directory so a run's log survives the next run's cleanup once (.prev).
+  `uv run --project ../engine python -m xsample.cli serve --port ${String(port)} --ui-dist dist --data-dir ${dataDir} --projects-dir ${dataDir}/projects ${flags} --log-level warning --timing-log timing-logs/engine-${String(port)}.jsonl`;
 
 // The engines serve the production build (same origin, strict CSP) with throwaway data
 // directories. Playwright starts the web servers in order and waits for each to answer, so the

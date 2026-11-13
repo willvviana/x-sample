@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, TypeVar
 
+from xsample import timing
 from xsample.audio.render import RenderPlan
 from xsample.config import EngineSettings
 from xsample.project import integrity, layout, ops, store
@@ -61,7 +61,7 @@ class NoProjectOpenError(ProjectError):
 class ProjectService:
     def __init__(self, settings: EngineSettings) -> None:
         self._settings = settings
-        self._lock = threading.RLock()
+        self._lock = timing.TimedRLock("project")
         self._root: Path | None = None
         self._project: Project | None = None
         self._recovered = False
@@ -157,12 +157,14 @@ class ProjectService:
         """Apply `change` to a copy, validate and persist it, then swap it in (all or nothing)."""
         with self._lock:
             root, current = self._current()
-            candidate = current.model_copy(deep=True)
-            result = change(candidate)
+            with timing.span("edit.change"):
+                candidate = current.model_copy(deep=True)
+                result = change(candidate)
             store.save_project(root, candidate)
             # Recorded only once the edit is on disk; the stacks follow the manifest revision.
-            self._undo.record(current, candidate)
-            self._undo.save(root, candidate)
+            with timing.span("edit.undo"):
+                self._undo.record(current, candidate)
+                self._undo.save(root, candidate)
             self._project = candidate
             self._recovered = False
             return result
@@ -235,12 +237,13 @@ class ProjectService:
                 except KeyError:
                     raise ProjectNotFoundError("Source not found") from None
         expected: dict[str, str] = {}
-        for source in sources.values():
-            problem = _placement_problem(root, source)
-            if problem is not None:
-                raise ConflictError(f"'{source.original_name}' cannot be placed: {problem}")
-            assert source.media is not None
-            expected[source.id] = source.media.pcm_sha256
+        with timing.span("placement.verify"):
+            for source in sources.values():
+                problem = _placement_problem(root, source)
+                if problem is not None:
+                    raise ConflictError(f"'{source.original_name}' cannot be placed: {problem}")
+                assert source.media is not None
+                expected[source.id] = source.media.pcm_sha256
 
         def change(p: Project) -> list[tuple[Clip, Source]]:
             if p.id != project_id:

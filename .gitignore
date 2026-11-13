@@ -34,6 +34,7 @@ npm-debug.log*
 
 # --- Playwright ---
 test-results/
+timing-logs/
 playwright-report/
 playwright/.cache/
 .playwright-mcp/
