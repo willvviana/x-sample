@@ -1,5 +1,6 @@
 import { clippingNote } from "./exportVerdict";
 import { ExportVerdictNote } from "./ExportVerdictNote";
+import { ReleaseSheetForm } from "./ReleaseSheetForm";
 import { useState } from "react";
 
 import type { EngineClient, ProjectView } from "../api/client";
@@ -148,6 +149,7 @@ export function SamplesPanel({ client, project, playhead, onPreview, onChanged, 
               >
                 Download
               </button>
+              <ReleaseSheetForm client={client} filename={e.filename} />
               {clippingNote(e.subtype, e.processing.output) && (
                 <p className="notice bad small full" role="alert" data-testid="export-clipping">
                   {e.filename}: {clippingNote(e.subtype, e.processing.output)}

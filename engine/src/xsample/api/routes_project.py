@@ -14,9 +14,9 @@ from fastapi.responses import FileResponse
 from xsample.api import schemas
 from xsample.audio.peaks import SCALE, Pyramid, read_columns
 from xsample.audio.render import render_preview
-from xsample.project import layout, ops
+from xsample.project import layout, ops, release
 from xsample.project.model import Project
-from xsample.project.store import ProjectError
+from xsample.project.store import ProjectError, ProjectNotFoundError
 from xsample.project.view import ProjectView
 from xsample.separation.provenance import blockers_for_derived
 
@@ -371,6 +371,12 @@ def build_router(state: EngineState) -> APIRouter:
             return ops.mix_plan(p, r), req.start, req.end, "selection"
 
         plan, start, end, default_name = svc.read(build)
+        # What the file will contain, recorded with it so a release sheet can say so later.
+        contained = svc.read(
+            lambda _r, p: [
+                s.id for s in ops.export_sources(p, req.kind, req.sample_id, req.start, req.end)
+            ]
+        )
         job = state.jobs.submit(
             "export_audio",
             {
@@ -382,7 +388,7 @@ def build_router(state: EngineState) -> APIRouter:
                 "name": req.name or default_name,
                 "format": req.format,
                 "subtype": req.subtype,
-                "describe": {"kind": req.kind, "sample": req.sample_id},
+                "describe": {"kind": req.kind, "sample": req.sample_id, "sources": contained},
             },
         )
         return job.snapshot()
@@ -395,6 +401,37 @@ def build_router(state: EngineState) -> APIRouter:
             media_type=_MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"),
             filename=path.name,
         )
+
+    @api.post(
+        "/project/exports/{filename}/release",
+        response_model=release.ReleaseSheet,
+        response_model_by_alias=True,
+        tags=["audio"],
+    )
+    def write_release(filename: str, req: release.ReleaseMetadata) -> release.ReleaseSheet:
+        """Write a release sheet next to an export. Local only: nothing is uploaded."""
+        path = svc.export_path(filename)
+        record, snapshot = svc.read(
+            lambda _r, p: (
+                next(e for e in p.exports if e.filename == filename),
+                p.model_copy(deep=True),
+            )
+        )
+        sheet = release.build_sheet(path, snapshot, record, req)
+        release.write_sheet(path, sheet)
+        return sheet
+
+    @api.get(
+        "/project/exports/{filename}/release",
+        response_model=release.ReleaseSheet,
+        response_model_by_alias=True,
+        tags=["audio"],
+    )
+    def read_release(filename: str) -> release.ReleaseSheet:
+        sheet = release.read_sheet(svc.export_path(filename))
+        if sheet is None:
+            raise ProjectNotFoundError("No release sheet has been saved for this export")
+        return sheet
 
     # --- devices and recording -----------------------------------------------------------
 

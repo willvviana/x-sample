@@ -639,6 +639,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/exports/{filename}/release": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read Release */
+    get: operations["read_release_api_project_exports__filename__release_get"];
+    put?: never;
+    /**
+     * Write Release
+     * @description Write a release sheet next to an export. Local only: nothing is uploaded.
+     */
+    post: operations["write_release_api_project_exports__filename__release_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/audio/devices": {
     parameters: {
       query?: never;
@@ -2155,6 +2176,66 @@ export interface components {
        */
       max_seconds: number;
     };
+    /**
+     * ReleaseMetadata
+     * @description What the user says about the release. Nothing here is checked against any service.
+     */
+    ReleaseMetadata: {
+      /** Title */
+      title: string;
+      /** Artist */
+      artist: string;
+      /**
+       * Release Type
+       * @default single
+       * @enum {string}
+       */
+      release_type: "single" | "album";
+      /** Album */
+      album?: string | null;
+      /** Track Number */
+      track_number?: number | null;
+      /** Track Total */
+      track_total?: number | null;
+      /** Year */
+      year?: number | null;
+      /** Genre */
+      genre?: string | null;
+      /** Isrc */
+      isrc?: string | null;
+      /** Notes */
+      notes?: string | null;
+      /**
+       * Rights Confirmed
+       * @default false
+       */
+      rights_confirmed: boolean;
+    };
+    /** ReleaseSheet */
+    ReleaseSheet: {
+      /**
+       * Schema
+       * @default xsample.release/1
+       */
+      schema: string;
+      /** Created At */
+      created_at: string;
+      /** Engine Version */
+      engine_version: string;
+      project: components["schemas"]["SheetProject"];
+      metadata: components["schemas"]["ReleaseMetadata"];
+      file: components["schemas"]["SheetFile"];
+      /** Contents Recorded */
+      contents_recorded: boolean;
+      /** Sources */
+      sources: components["schemas"]["SheetSource"][];
+      publishing: components["schemas"]["SheetPublishing"];
+      /**
+       * Disclaimer
+       * @default This sheet records what X-Sample knows about the file. It is not a legal clearance. X-Sample does not check your rights to imported or recorded audio, samples, lyrics or compositions.
+       */
+      disclaimer: string;
+    };
     /** Report */
     Report: {
       /**
@@ -2373,6 +2454,86 @@ export interface components {
       /** Note */
       note: string | null;
       license: components["schemas"]["LicenseOut"];
+    };
+    /** SheetFile */
+    SheetFile: {
+      /** Filename */
+      filename: string;
+      /** Sha256 */
+      sha256: string;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Frames */
+      frames: number;
+      /** Sample Rate */
+      sample_rate: number;
+      /** Channels */
+      channels: number;
+      /** Duration S */
+      duration_s: number;
+      /** Format */
+      format: string;
+      /** Subtype */
+      subtype: string;
+      /** Exported At */
+      exported_at: string;
+      /** Peak */
+      peak?: number | null;
+      /** Clipped Samples */
+      clipped_samples?: number | null;
+    };
+    /** SheetProject */
+    SheetProject: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+    };
+    /**
+     * SheetPublishing
+     * @description Model-license facts only. No status here means the release is cleared.
+     */
+    SheetPublishing: {
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "blocked" | "no_model_license_blocker" | "unknown";
+      /** Reasons */
+      reasons: string[];
+      /** Notes */
+      notes: string[];
+      /** Rights Confirmed By User */
+      rights_confirmed_by_user: boolean;
+    };
+    /** SheetSource */
+    SheetSource: {
+      /** Source Id */
+      source_id: string;
+      /** In Project */
+      in_project: boolean;
+      /** Name */
+      name?: string | null;
+      /** Origin */
+      origin?: string | null;
+      /** Sha256 */
+      sha256?: string | null;
+      stem?: components["schemas"]["SheetStem"] | null;
+    };
+    /** SheetStem */
+    SheetStem: {
+      /** Stem */
+      stem: string;
+      /** Model Id */
+      model_id: string;
+      /** Model Version */
+      model_version: string;
+      /** Test Double */
+      test_double: boolean;
+      /** Clearance */
+      clearance: string;
+      /** Blockers */
+      blockers: string[];
     };
     /** SliceRequest */
     SliceRequest: {
@@ -4115,6 +4276,72 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  read_release_api_project_exports__filename__release_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        filename: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReleaseSheet"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  write_release_api_project_exports__filename__release_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        filename: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReleaseMetadata"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReleaseSheet"];
+        };
       };
       /** @description Validation Error */
       422: {

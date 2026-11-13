@@ -5,7 +5,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 
 ## Current state
 
-- Branch: `dev/v0.2.0`. Last pushed milestone: **undo/redo** (`f187b3f`). In progress: **command interpreter (ADR-0015 first slice)**.
+- Branch: `dev/v0.2.0`. Last pushed milestone: **release sheets (requirement 14 first slice)**. Open: two unexplained e2e stalls (see the gate sections).
 - `main` and tags untouched (only `v0.1.0` exists).
 - **24-hour sprint** (owner directive): started 2026-11-12 08:10 local, deadline 2026-11-13 08:10.
   Order: S4k, S4i, S4j, open issues; genuine separation (only with locally available licensed
@@ -24,6 +24,7 @@ checkpoint (`docs/CHECKPOINTS.md` rows need the owner). Update it with every mil
 | S4k | 93afbf6 | Linked clips (manifest format 5, ADR-0023): linked move, trim, split, unlink (`docs/SEPARATION_S4K_PLAN.md`) |
 | S4i, S4j | 604d4d9 | Export publishing check, export clipping warning, preview limit notice (`docs/SEPARATION_S4IJ_PLAN.md`) |
 | Undo/redo | f187b3f | Undo and redo of every edit kind, kept across save and reopen (ADR-0024) |
+| Command interpreter | e65844e | Rule-based grammar (no language model), typed tools, one-edit execution, refusals with reasons |
 
 ## S4e (as built, pushed)
 
@@ -92,3 +93,63 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
 - Tests: `engine/tests/test_assistant.py` (30), `ui/tests/e2e/separation-assistant.spec.ts` (3).
 - Not built from ADR-0015: language-model interpreter, job tools (analysis, separation, export),
   evaluator (ADR-0017), refinement loop, stored conversation history.
+
+## Release sheets (requirement 14 first slice, as built)
+
+- Engine: `project/release.py`; `POST` and `GET /api/project/exports/{filename}/release`. A sheet is
+  `exports/<file>.release.json`: user metadata (title, artist, single or album track, track number,
+  year, genre, ISRC, notes), the file hash, size, duration and level, the sources the export
+  contained (recorded at export time in the export record), the model behind each stem and the
+  model-license verdict (`blocked`, `no_model_license_blocker` or `unknown`).
+- It never declares a release cleared: the user's rights statement is recorded as a statement, an
+  export whose contents are unknown is `unknown`, and a disclaimer is part of every sheet.
+- Nothing is uploaded; there is no YouTube integration. No manifest change.
+- UI: "Release sheet" on each exported file. Tests: `engine/tests/test_release.py` (4) and one e2e
+  case in `separation-export.spec.ts`.
+- Not built: albums as stored objects (track order across files), cover art, video, upload.
+
+## Checkpoint 2026-11-12 (session stopped at the usage limit)
+
+- Pushed: S4k `93afbf6`, S4i/S4j `604d4d9`, undo/redo `f187b3f`, command interpreter `e65844e`.
+- NOT committed, in the working tree only, not gated: release sheets (engine, UI, tests, the
+  section above) and `engine/tools/bench_preview_http.py`. Targeted engine tests passed
+  (`test_release.py` 4); the new e2e case, the full gate and the clean clone were not run.
+- HTTP preview latency measured once (request to last byte, loopback, browser decode excluded):
+  60 s with 2/8/16 tracks 0.08/0.12/0.17 s; 120 s 0.16/0.24/0.37 s; cold about the same.
+- Next: run the release e2e case, full gate, clean clone, commit and push; then the final report.
+- Resumed 2026-11-12 15:12 local: the release e2e case passed (`separation-export` 5 of 5).
+
+## Release-sheet gate (2026-11-12) and one unexplained failure
+
+- Gate on the staged tree: pytest 660, gpu 11, ruff, mypy, `npm run check`, e2e 210: pass.
+- Separation x3, first run: **1 of 309 failed**, `separation.spec.ts` "a failed promotion is
+  reported as such, not as success" (one of its three repeats). That spec and the code it drives
+  are not changed by the release-sheet work.
+- **Unexplained.** The gate script kept only the last 14 lines of output and the next Playwright
+  run cleared the trace, so the failing assertion is not known. 40 isolated repeats of the test
+  passed; a second full separation x3 run passed 309 of 309; smoke -Full passed. A pass on rerun is
+  not an explanation: this stays open with the earlier unexplained Playwright failures. A slow cold
+  worker start against the 5 s assertion window is a guess, not a finding.
+- The gate script now keeps each step's full output and copies `test-results` on a failure, so the
+  next occurrence leaves its trace.
+
+## Release-sheet clean-clone gate (2026-11-13) and a second unexplained failure
+
+- Offline clean clone (`migration-acceptance.ps1 -Offline -Gpu require`, staged patch over
+  `e65844e`), run sequentially, free memory never below 9.6 GiB of 23.9 GiB.
+- **Run 1 failed: 1 of 210 e2e.** `separation-mixer.spec.ts:223` "Play waits for a change that is
+  still on its way", in its setup helper: the stem group did not appear within 5 s of "place
+  stems". Everything else in the run passed.
+- Trace (kept this time): `POST /api/project/placements` had no response for the whole 5 s and a
+  `GET /api/project` sent 0.6 s later also hung, while `GET /api/jobs` kept answering in about
+  6 ms. The page snapshot at failure shows the stems placed (revision 4), so the request finished
+  just after the timeout. The placement path has no retry or sleep.
+- **Unexplained.** What stalled inside the request is not known: the engine logs no per-request
+  timing. The machine had booted three minutes earlier; that it mattered is a guess.
+- Run 2, same tree: passed (pytest 652 + 8 skipped without models, gpu 8 + 3 skipped, ruff, mypy,
+  `npm run check`, e2e 210, M1 to M11 with M3/M8 skipped as always without a state backup).
+- A pass on rerun explains nothing. Open, with `separation.spec.ts:210` from 2026-11-12: both are
+  a stem promotion or placement step exceeding a 5 s assertion; neither test nor the code they
+  drive is changed by the release-sheet work.
+- Proposed next step (not done): log request duration and time spent waiting for the project lock
+  in the engine under e2e, so the next occurrence says where the 5 s went.

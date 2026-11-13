@@ -112,3 +112,46 @@ test("a preview longer than the limit says what plays and continues from the win
   await expect(page.getByTestId("play")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("play").click();
 });
+
+test("a release sheet records metadata and the publishing facts, and clears nothing", async ({
+  page,
+}) => {
+  const prepared = await prepare(page, 3);
+  await selectOnLane(page, "first", 0.2, 0.6);
+  await page.getByTestId("export-selection").click();
+  await expect(page.getByTestId("export-list").locator("li")).toHaveCount(1, { timeout: 30_000 });
+
+  await page.getByTestId("release-open").click();
+  await expect(page.getByTestId("release-save")).toBeDisabled(); // no artist yet
+  await page.getByTestId("release-artist").fill("W");
+  await page.getByTestId("release-type").selectOption("album");
+  await expect(page.getByTestId("release-save")).toBeDisabled(); // an album needs name and number
+  await page.getByTestId("release-album").fill("First LP");
+  await page.getByTestId("release-track").fill("2");
+  await page.getByTestId("release-save").click();
+  const result = page.getByTestId("release-result");
+  await expect(result).toContainText("No model-license blocker found");
+  await expect(result).toContainText("were not confirmed by the user");
+  await expect(result).toContainText("not a legal clearance");
+  await expect(result).not.toContainText(/is cleared|safe to publish/i);
+
+  // The same project with test-double stems in the mix: the next export is blocked.
+  await start(page, prepared.sourceId, "test-mid-side");
+  await expect(page.getByTestId("separation-stem")).toHaveCount(2);
+  await page.getByTestId("place-at-start").check();
+  await page.getByTestId("place-stems").click();
+  await expect(page.getByTestId("stem-group")).toHaveCount(1);
+  await selectOnLane(page, "last", 0.2, 0.6);
+  await page.getByTestId("export-selection").click();
+  await expect(page.getByTestId("export-list").locator("li")).toHaveCount(2, { timeout: 30_000 });
+  const second = page.getByTestId("export-list").locator("li").nth(1);
+  await second.getByTestId("release-open").click();
+  await second.getByTestId("release-artist").fill("W");
+  await second.getByTestId("release-rights").check();
+  await second.getByTestId("release-save").click();
+  await expect(second.getByTestId("release-result")).toContainText(
+    "Publishing is blocked by a model license",
+  );
+  await expect(second.getByTestId("release-reasons")).toContainText("test double");
+  await expect(second.getByTestId("release-result")).toContainText("did not verify");
+});

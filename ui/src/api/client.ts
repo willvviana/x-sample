@@ -27,6 +27,8 @@ export type SeparateRequest = components["schemas"]["SeparateRequest"];
 export type StemList = components["schemas"]["StemList"];
 export type Stem = components["schemas"]["StemOut"];
 export type ExportVerdict = components["schemas"]["ExportVerdict"];
+export type ReleaseSheet = components["schemas"]["ReleaseSheet"];
+export type ReleaseMetadata = components["schemas"]["ReleaseMetadata"];
 export type AssistantPlan = components["schemas"]["Plan"];
 export type AssistantStep = components["schemas"]["Step"];
 export type AssistantReport = components["schemas"]["Report"];
@@ -283,6 +285,13 @@ export class EngineClient {
     subtype?: "PCM_16" | "PCM_24" | "FLOAT";
   }): Promise<Job> {
     return this.post("/api/project/exports", body);
+  }
+  /** Write the release sheet (metadata and provenance) next to an export. Local only. */
+  writeReleaseSheet(
+    filename: string,
+    body: Partial<ReleaseMetadata> & { title: string; artist: string },
+  ): Promise<ReleaseSheet> {
+    return this.post(`/api/project/exports/${encodeURIComponent(filename)}/release`, body);
   }
   async downloadExport(filename: string): Promise<void> {
     const blob = await (

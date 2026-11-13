@@ -1196,3 +1196,15 @@ select {
 .export-verdict .verdict-bad {
   font-weight: 600;
 }
+
+.release-form {
+  flex-basis: 100%;
+  border-top: 1px solid var(--border, #444);
+  padding-top: 0.5rem;
+  margin-top: 0.25rem;
+}
+.release-form label {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+}
