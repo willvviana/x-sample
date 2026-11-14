@@ -202,3 +202,36 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
 - Gate: working tree pytest 680, gpu 12, research 4, ruff, mypy, `npm run check`, e2e 210; clean
   offline clone of the staged tree passed (its first run was cut off by the session ending and
   was rerun). Committed as `155c01a` with the owner's approval.
+
+## Real-recording workflow, lag and cancellation follow-up, first editing test (2026-11-14)
+
+- Built: `tools/research_separation.py` (`run`, `listen`),
+  `separation/research.py` (ledger), the import refusal for research stems,
+  `cancel_latency_s` for job kinds and separators, `tests/test_research_outputs.py`
+  (6 always, 1 with `-m research`).
+- Bass lag: investigated on development tracks 1 to 5 and synthetic signals only. No delay in
+  the pipeline (bass alone and the stem sum are at lag 0); the 1 to 3 sample figures come from
+  the bass estimate's low-frequency error under a nearly flat correlation peak. The criterion
+  stays failed as written. Details: `docs/EVALUATION.md`.
+- Cancellation: the 3 s grace period was shorter than a CPU segment (up to 3.5 s) and the
+  first DirectML segment (6.7 s). HTDemucs now declares 12 s; cooperative cancellation passes
+  with the tests' 1 s grace period.
+- First real-recording editing test (one 51 s MP3, through the built UI): import, waveform,
+  playback clock, split, trim, move, slice, gain, mute, solo, undo/redo, persistence and
+  export all matched an independently computed result. Nobody listened. The usability and
+  quality problems found are listed in `docs/EVALUATION.md`; none was fixed.
+- Gate: working tree pytest 686, gpu 12, research 5, ruff, mypy, `npm run check`, e2e 210, all
+  passed. Clean offline clone of the staged tree, first run: pytest 678 passed (12 skipped),
+  gpu 8 passed (4 skipped), e2e **1 failed of 210**. Second run of the same patch, nothing
+  changed: all passed, e2e 210.
+- **Third unexplained e2e failure (not resolved by the passing rerun).**
+  `dashboard.spec.ts:42` ("UI is served with a strict content security policy") failed with
+  `apiRequestContext.get: connect ETIMEDOUT 127.0.0.1:8766` after 310 ms. The engine's timing
+  log shows it idle and no request arriving (a 0.94 s gap between the previous test's 403 and
+  the next test), so the connection was refused below the application. No test timeout was
+  raised and no test was changed. Log, memory log, Playwright results and timing logs are kept
+  outside Git in `%LOCALAPPDATA%\X-Sample\evaluations\e2e-failures\2026-11-14-dashboard-csp-etimedout`.
+  Whether it is related to the two earlier stalls (`separation-mixer.spec.ts:223`,
+  `separation.spec.ts:210`) is not known.
+- Still open: the three unexplained e2e failures; real recordings with reference stems;
+  listening.

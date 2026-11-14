@@ -206,6 +206,11 @@ def _separate_timeout(p: BaseModel) -> float:
     return min(4 * 3600.0, 600.0 + 12.0 * p.frames / p.sample_rate)
 
 
+def _separate_cancel_latency(p: BaseModel) -> float:
+    info = _separator_info(p)
+    return float(info.cancel_latency_s) if info is not None else 0.0
+
+
 def _zero(_: BaseModel) -> int:
     return 0
 
@@ -239,6 +244,9 @@ class JobKind:
     public: bool = True  # submittable through POST /api/jobs
     test_only: bool = False
     timeout_s: Callable[[BaseModel], float] | None = None
+    # Extra seconds, on top of the engine's grace period, that a cancelled job of this
+    # kind may need to reach its next cancellation check before it is killed.
+    cancel_latency_s: Callable[[BaseModel], float] | None = None
 
 
 KINDS: dict[str, JobKind] = {
@@ -289,6 +297,7 @@ KINDS: dict[str, JobKind] = {
         est_ram_bytes=_separate_ram,
         public=False,
         timeout_s=_separate_timeout,
+        cancel_latency_s=_separate_cancel_latency,
     ),
     "test.steps": JobKind(StepsParams, lambda _: False, test_only=True),
     "test.crash": JobKind(CrashParams, lambda _: False, test_only=True),

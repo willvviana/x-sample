@@ -76,6 +76,7 @@ class Job:
     stderr_tail: list[str] = field(default_factory=list)
     data: dict[str, Any] | None = None  # latest worker telemetry (e.g. live recording meters)
     timeout_s: float | None = None
+    cancel_latency_s: float = 0.0  # added to the grace period before a forced kill
     stop_requested: bool = False
     cancel_requested: threading.Event = field(default_factory=threading.Event, repr=False)
     extra_params: dict[str, Any] = field(default_factory=dict, repr=False)
@@ -151,6 +152,7 @@ class JobManager:
             est_ram_bytes=spec.est_ram_bytes(validated),
             extra_params=dict(extra_params or {}),
             timeout_s=spec.timeout_s(validated) if spec.timeout_s else None,
+            cancel_latency_s=(spec.cancel_latency_s(validated) if spec.cancel_latency_s else 0.0),
         )
         with self._lock:
             if self._closed:
@@ -381,7 +383,7 @@ class JobManager:
                 cancel_sent_at = now
             if (
                 cancel_sent_at is not None
-                and now - cancel_sent_at > self.settings.cancel_grace_s
+                and now - cancel_sent_at > self.settings.cancel_grace_s + job.cancel_latency_s
                 and proc.poll() is None
             ):
                 job.forced_termination = True

@@ -42,6 +42,9 @@ class SeparatorInfo:
     backends: tuple[str, ...] = ("cpu",)  # backends the model can be opened on
     ram_bytes: int = 0  # worker RAM beyond the streaming buffers, for job budgeting
     vram_bytes: int = 0  # dedicated GPU memory when opened on a GPU backend
+    # Longest time the model can spend between two cancellation checks (loading plus
+    # one segment). The job is only killed after the grace period plus this.
+    cancel_latency_s: float = 0.0
     test_double: bool = False  # never offered as a product model
 
     def __post_init__(self) -> None:
@@ -53,6 +56,8 @@ class SeparatorInfo:
             raise ValueError("invalid separator geometry")
         if not 0.0 <= self.default_overlap <= MAX_OVERLAP:
             raise ValueError("default_overlap out of range")
+        if self.cancel_latency_s < 0.0:
+            raise ValueError("cancel_latency_s is negative")
         if "cpu" not in self.backends or self.backend not in self.backends:
             raise ValueError("backends must include cpu and the active backend")
 

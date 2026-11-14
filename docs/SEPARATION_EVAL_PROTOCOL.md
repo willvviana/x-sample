@@ -133,6 +133,18 @@ Results go to `docs/EVALUATION.md`, development and quality sets apart, syntheti
 any real audio, failures recorded as failures. Every exported file and stem from this model
 carries the research-only marking and the publishing block.
 
+### 3.8 Real recordings (added 2026-11-14)
+
+`tools/research_separation.py` runs the same separator on the owner's own 44.1 kHz recordings
+in a real worker, outside any project.
+- **Mix only:** processing time, memory, levels, re-sum error and a listening page. No
+  accuracy number is produced or implied.
+- **Mix plus isolated reference stems** (same start and length as the mix): SDR, SI-SDR,
+  1 s-window median, lag within +/-50 ms and a projection-based leakage figure per stem pair,
+  as in 3.2 and 3.3, plus listening. BabySlakh results say nothing about these.
+- Outputs carry the research-only notice, are listed in `research/ledger.jsonl` and are refused
+  by the import step. The list recognises only the exact files; it guards against mistakes.
+
 ## 4. Order of work after approval
 
 1. A1 + A2: export (transformer core to ONNX, STFT/iSTFT in NumPy), parity (§3.4).

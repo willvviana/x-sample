@@ -619,6 +619,14 @@ default DirectML session loaded, ran and returned finite numbers that were wrong
   job on the same project then succeeds.
 - `local_edit` and `publishing` requests for this model fail in the worker with the license
   reason. Every stem's provenance carries the license snapshot that blocks publishing.
+- **Follow-up 2026-11-14.** Measured gaps between cancellation checks: CPU segment 2.7 to
+  2.8 s on generated audio and about 3.5 s inside a job on a real recording; first DirectML
+  segment (session, strict profiled run, CPU parity run) 6.7 s. Both exceed the 3 s default
+  grace period, so a worker that was about to stop was killed instead. The model now declares
+  `cancel_latency_s = 12` and the engine waits `cancel_grace_s` plus that before a forced kill.
+  With the tests' 1 s grace period the CPU job now stops by itself at the segment boundary
+  (`pytest -m research`). A hung worker is still killed, 12 s later than before. Cancellation
+  inside a segment (aborting the ONNX run) was not implemented.
 
 ### BabySlakh (16 kHz, mono, MIDI-rendered, no vocals): NOT evidence for real recordings
 
@@ -669,9 +677,78 @@ Quality set (Track00006 to 00020, CPU, overlap 0.25, run once):
   spectrogram branch; reproduced exactly. Overlap-add hides it inside a file, not in the first
   35 ms of a file.
 
+### Bass lag investigation, 2026-11-14 (development tracks 1 to 5 and synthetic signals only)
+
+The quality set (tracks 6 to 20) was not rerun or inspected for this. The protocol's criterion
+(0 samples on every stem) stays **failed as written**; it is not changed after the fact.
+
+- Signal chain without the network (STFT, inverse STFT) on a 55 Hz tone: lag 0.
+- The model given each track's **bass alone**: lag 0 on all five tracks (SDR 38.6 to 40.0 dB).
+  The sum of the four estimates against the mix: lag 0 on all five. There is no delay in the
+  chunking, the overlap-add or the model's handling of bass content.
+- Full mixes: lag 0 on four tracks, -1 on Track00003 (bass SDR 7.1 dB), as on 2026-11-13.
+  The correlation peak is nearly flat: on Track00003 the value at lag 0 is 99.956% of the
+  peak; within +/-3 samples it stays above 99.4% on every track. One sample is 0.023 ms; a
+  bass fundamental lasts 200 to 1,000 samples.
+- Lag per 5 s window scatters in both directions on every track (mostly -3 to +4, single
+  windows to -21 and +10). Track00003 leans early (most windows -1 to -3); the other four
+  centre on 0. A fixed delay would give the same value in every window.
+- The estimate's error is anti-correlated with the bass reference (-0.18 to -0.42: the bass
+  is under-estimated) and correlated with the `other` reference (0.13 to 0.34: leakage).
+- Synthetic: a bass plus an interferer at the same pitch with random phase, at 5 dB SDR, moves
+  the correlation peak by -11 to +38 samples. Adding the true accompaniment, scaled to the
+  measured SDR, to the reference moves it by 0 on all five tracks, so plain leakage of the
+  accompaniment does not explain the shift; the model's own low-frequency error does.
+- Reading: the 1 to 3 sample figures are a property of the bass **estimate** (a small phase
+  error at low frequencies when other instruments overlap), not a timing fault of the
+  pipeline. Which part of the model produces it was not isolated. A whole-track correlation
+  peak is too blunt for a low-SDR bass stem; a future protocol should state a tolerance or use
+  a broadband test signal. Audibility was not tested by listening.
+
 ### What was not measured
 
-- Real recordings, 44.1 kHz stereo material, vocals, lead/backing vocals: nothing.
+- Real recordings with reference stems, vocals, lead/backing vocals: nothing. One real
+  recording without stems was separated on 2026-11-14 (last section); that gives performance
+  and levels only.
 - Listening tests: none. Artifacts are described only by the numbers above.
 - museval BSS-Eval; `htdemucs_ft`; shifts; other models for comparison.
 - DirectML on any other GPU or driver. The fused-graph failure may be specific to this one.
+
+## First real-recording editing test, 2026-11-13/14 (automated checks; nobody listened)
+
+Input: one user recording, MP3 (LAME 3.100), 48 kHz stereo, 51.000 s, about 143 kbit/s, decodes
+without errors, peak +0.16 dBFS (2 samples above full scale), -17.1 LUFS. The original's
+SHA-256 was the same before and after. Outputs are in the user's evaluation folder
+(`%LOCALAPPDATA%\X-Sample\evaluations\2026-11-13-enhanced-storm`), not in Git. Editing was
+driven through the built UI with Playwright; the expected result was computed separately from
+an FFmpeg decode of the original and the clip list.
+
+| Check | Result |
+|---|---|
+| Import (UI upload) | 2.1 s job; working copy identical to an independent FFmpeg decode (max difference 0.0); stored original hash equals the source |
+| Waveform | drawn for both channels; served peaks equal the exact min/max of the covered blocks (worst error 1.5e-5) |
+| Playback | playhead advanced 5.59 s in 5.60 s of wall time; the 16-bit preview equals the expected mix within 1 LSB, lag 0. Heard by nobody |
+| Split, trim, move, slice, place, gain -6 dB | manifest positions as requested; previews and exports match |
+| Mute, solo | preview equals the expected mix in both states (within 1 LSB, lag 0) |
+| Undo, redo | 10 steps back to the empty timeline and forward again; every intermediate state identical |
+| Save, close, reopen; engine restart | project identical (only `revision`, `modified_at` differ after Save); undo history kept; file verification ok |
+| Export WAV 24-bit, 16-bit, float | 2,253,626 frames = expected; lag 0; max difference 1.3e-7 (24-bit), 3.05e-5 (16-bit), 4.2e-8 (float); 0.14 to 0.51 s render time, 37 MiB worker |
+| Export at 0 dB | 2 samples hard-clipped at full scale and reported (`clipped_samples: 2`); UI shows a warning |
+| Research separation (48 kHz resampled to 44.1 kHz with `--resample`) | DirectML: 51 s in 16.1 s (0.32x), parity 80.3 dB, 2,514 MiB VRAM, worker peak 3.5 GiB. CPU: 31.6 s (0.62x), 209 CPU-seconds, 2.7 GiB. DirectML and CPU stems agree at 75.6 to 92.6 dB. Stem levels re mix: drums -1.2, bass -8.3, other -12.4, vocals -26.0 dB; re-sum -35.9 dB. **No accuracy statement: no reference stems, and the recording is not the kind of music the model was built for** |
+
+Problems found (none fixed here; the application was not changed to pass this test):
+- **Pause is a stop.** The button reads "Pause" but playback restarts from where it began.
+- **No whole-mix export in the UI.** A selection lives inside one clip; the full timeline can
+  only be exported through the API (`kind: selection`, start 0, end = length).
+- **A clip can only be moved to a position inside a clip.** Clicking empty timeline clears the
+  selection, so "Move clip to playhead" is disabled there; the command box (`move the clip to
+  16 s`) works. No drag-to-move, no numeric playhead entry, no snapping.
+- **Cuts are hard edges.** No fade or crossfade at clip boundaries; here the steps at the cuts
+  (0.001 to 0.032) were below the file's ordinary sample-to-sample steps, so no click is
+  predicted for this material, but nothing prevents one elsewhere.
+- **Gain, mute and solo exist per track only**, not per clip. No limiter or normalisation.
+- **Undo merges every consecutive change to one track** (mute, unmute, solo, gain) into one
+  step, whatever the field and however far apart in time.
+- The preview is rendered whole and downloaded before playback starts (9.8 MB for 51 s).
+- The waveform blanks and refetches on every width change; `favicon.ico` answers 404 (a
+  console error on every load); the idle UI polls `/api/jobs` about 3.4 times a second.

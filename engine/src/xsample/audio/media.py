@@ -29,6 +29,7 @@ from xsample.audio import ffmpeg
 from xsample.audio.errors import AudioError, Cancelled
 from xsample.audio.peaks import PeakBuilder
 from xsample.project import layout
+from xsample.separation import research
 
 CHUNK_FRAMES = 65536
 HASH_BLOCK = 1024 * 1024
@@ -236,6 +237,14 @@ def import_audio(
             if sha not in stored.name:
                 raise AudioError("The stored original no longer matches its checksum")
         else:
+            # Research-only stems stay out of projects: from here they could reach an export.
+            marked = research.lookup(sha)
+            if marked is not None:
+                raise AudioError(
+                    f"'{original_name}' is a research-only separation output "
+                    f"({marked.get('model', 'unknown model')}) and cannot be imported: "
+                    "its model is not cleared for editing or publishing"
+                )
             stored, was_new = _store_original(incoming, project, sha)
 
         progress(0.1, "Reading file information")

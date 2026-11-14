@@ -173,9 +173,9 @@ def test_a_research_job_runs_in_the_worker_and_its_stems_cannot_be_published(
 def test_cancel_then_timeout_then_a_clean_run(
     research_env: None, tmp_path: Path, settings: Any
 ) -> None:
-    # One CPU segment takes about 2.5 s and cancellation is checked between segments, so the
-    # grace period must cover a segment for the worker to stop by itself.
-    settings = dataclasses.replace(settings, cancel_grace_s=6.0)
+    # One CPU segment takes about 3 s and cancellation is checked between segments. The
+    # model declares that latency, so the test's 1 s grace period is not shortened by it.
+    assert settings.cancel_grace_s == 1.0
     manager = JobManager(settings, on_finished=EngineState._clean_failed_separation)
     original = kinds.KINDS["separate_audio"]
     try:

@@ -269,6 +269,16 @@ Also:
   only for the `research_eval` purpose; `uv run pytest -m research` needs the export installed
   locally (`tools/export_htdemucs.py`, `tools/install_htdemucs.py`). It is never a product
   model and its stems are never publishable (`docs/SEPARATION_EVAL_PROTOCOL.md`).
+- **Research separation of your own recordings:** `uv run python tools/research_separation.py
+  run MIX.wav [--ref drums=D.wav ...] [--backend directml] [--resample]`, then `... listen
+  RUN_DIR`. Runs go to `<data dir>/research/<run>/` (never into a project), every stem is
+  named `research-only.*` and recorded in `research/ledger.jsonl`, and the import step refuses
+  a file on that list (`separation/research.py`). Without `--ref` the report holds performance
+  and levels only: it makes no accuracy statement. The API still offers no `research_eval`
+  purpose and the model stays unavailable for `local_edit` and `publishing`.
+- **Cancellation latency:** a job kind may declare how long it can go between two cancellation
+  checks (`JobKind.cancel_latency_s`; a separator's `SeparatorInfo.cancel_latency_s`). A
+  cancelled job is force-killed after `cancel_grace_s` plus that value, not before.
 - **Request timing (development and tests only):** `xsample serve --timing-log FILE` writes one
   JSON line per request (route template, status, duration, project-lock wait, named phases) and
   one per long lock hold. The e2e engines write `ui/timing-logs/engine-<port>.jsonl`; the

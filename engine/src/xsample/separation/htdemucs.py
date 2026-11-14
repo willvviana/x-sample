@@ -99,6 +99,7 @@ def info(backend: str = "cpu") -> SeparatorInfo:
         # Measured on the reference machine (docs/EVALUATION.md, HTDemucs research evaluation).
         ram_bytes=RAM_BYTES,
         vram_bytes=VRAM_BYTES,
+        cancel_latency_s=CANCEL_LATENCY_S,
     )
 
 
@@ -106,6 +107,11 @@ def info(backend: str = "cpu") -> SeparatorInfo:
 # 3.5 GiB on DirectML (its one-off CPU verification is the peak); dedicated VRAM 2.5 GiB.
 RAM_BYTES = 3584 * MiB
 VRAM_BYTES = 3072 * MiB
+# Cancellation is checked between segments. Measured on the reference machine: a CPU
+# segment takes 2.7 to 3.5 s; the first DirectML segment (session, strict profiled
+# run, CPU parity run) takes 6.7 s. Both exceed the default 3 s grace period, which
+# would kill a worker that was about to stop by itself.
+CANCEL_LATENCY_S = 12.0
 
 
 def load_verified(models_dir: Path | None = None) -> bytes:
