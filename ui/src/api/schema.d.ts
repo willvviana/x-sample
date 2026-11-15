@@ -968,6 +968,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/generation/brief": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Read Brief
+     * @description Read a description with the keyword reader and plan the form it would get.
+     */
+    post: operations["read_brief_api_generation_brief_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/generation/estimate": {
     parameters: {
       query?: never;
@@ -997,6 +1017,26 @@ export interface paths {
     put?: never;
     /** Start */
     post: operations["start_api_project_generations_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/compositions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Compose
+     * @description Write and render a structured composition as a take with one file per instrument.
+     */
+    post: operations["compose_api_project_compositions_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1439,6 +1479,53 @@ export interface components {
        */
       chord_is_tonic: boolean | null;
     };
+    /**
+     * BriefOut
+     * @description What the keyword reader took from a description (it is not a language model).
+     */
+    BriefOut: {
+      /** Genre */
+      genre: string;
+      /**
+       * Style
+       * @enum {string}
+       */
+      style: "ballad" | "pop" | "jazz" | "ambient";
+      /** Mood */
+      mood: string;
+      /** Bpm */
+      bpm: number;
+      /** Key */
+      key: string;
+      /** Duration S */
+      duration_s: number;
+      /** Instruments */
+      instruments: string[];
+      /** Unsupported Instruments */
+      unsupported_instruments: string[];
+      /** Vocals */
+      vocals: boolean;
+      /**
+       * Recommended Engine
+       * @enum {string}
+       */
+      recommended_engine: "composer" | "acestep";
+      /** Recommended Because */
+      recommended_because: string;
+      /** Understood */
+      understood: string[];
+      /** Assumed */
+      assumed: string[];
+      /** Sections */
+      sections: string[];
+      /** Planned Duration S */
+      planned_duration_s: number;
+    };
+    /** BriefRequest */
+    BriefRequest: {
+      /** Text */
+      text: string;
+    };
     /** Budgets */
     Budgets: {
       /** Vram Budget Bytes */
@@ -1552,6 +1639,31 @@ export interface components {
       time_map: components["schemas"]["Anchor"][];
       /** Link Id */
       link_id?: string | null;
+    };
+    /**
+     * CompositionRequest
+     * @description A structured composition. Fields left out are read from the description.
+     */
+    CompositionRequest: {
+      /**
+       * Description
+       * @default
+       */
+      description: string;
+      /** Title */
+      title?: string | null;
+      /** Style */
+      style?: ("ballad" | "pop" | "jazz" | "ambient") | null;
+      /** Bpm */
+      bpm?: number | null;
+      /** Key */
+      key?: string | null;
+      /** Duration S */
+      duration_s?: number | null;
+      /** Instruments */
+      instruments?: string[] | null;
+      /** Seed */
+      seed?: number | null;
     };
     /** ContourPoint */
     ContourPoint: {
@@ -1796,6 +1908,8 @@ export interface components {
       capabilities: components["schemas"]["GenerationCapability"][];
       /** Instruments */
       instruments: components["schemas"]["InstrumentOut"][];
+      /** Composer Instruments */
+      composer_instruments: components["schemas"]["InstrumentOut"][];
       /**
        * Default Backend
        * @enum {string}
@@ -1808,7 +1922,15 @@ export interface components {
        * Id
        * @enum {string}
        */
-      id: "music" | "instrument" | "vocals" | "lyrics" | "transform" | "reference" | "separation";
+      id:
+        | "composition"
+        | "music"
+        | "instrument"
+        | "vocals"
+        | "lyrics"
+        | "transform"
+        | "reference"
+        | "separation";
       /** Label */
       label: string;
       /** Available */
@@ -1828,7 +1950,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "generate_audio" | "write_lyrics";
+      kind: "generate_audio" | "compose_music" | "write_lyrics";
       /** State */
       state: string;
       /** Progress */
@@ -1870,7 +1992,7 @@ export interface components {
        * Task
        * @enum {string}
        */
-      task: "music" | "instrument" | "vocals" | "transform";
+      task: "music" | "instrument" | "vocals" | "transform" | "composition";
       /** Engine */
       engine?: ("acestep" | "arranger") | null;
       /**
@@ -5385,12 +5507,45 @@ export interface operations {
       };
     };
   };
+  read_brief_api_generation_brief_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BriefRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BriefOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   estimate_api_generation_estimate_get: {
     parameters: {
       query: {
-        task: "music" | "instrument" | "vocals" | "transform";
+        task: "music" | "instrument" | "vocals" | "transform" | "composition";
         seconds: number;
-        engine?: "acestep" | "arranger";
+        engine?: "acestep" | "arranger" | "composer";
         backend?: "auto" | "vulkan" | "cpu";
       };
       header?: never;
@@ -5449,6 +5604,39 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["GenerationRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  compose_api_project_compositions_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CompositionRequest"];
       };
     };
     responses: {

@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from xsample.analysis.effective import effective
 from xsample.analysis.schema import AnalysisResult
 from xsample.api import schemas
-from xsample.generation import arranger, runtime
+from xsample.generation import arranger, brief, compose_job, composer, runtime
 from xsample.generation import job as generation_job
 from xsample.jobs.manager import JobNotFoundError, JobRejectedError
 from xsample.project import layout
@@ -33,8 +33,9 @@ from xsample.project.view import ProjectView
 if TYPE_CHECKING:
     from xsample.api.app import EngineState
 
-Task = Literal["music", "instrument", "vocals", "transform"]
-GENERATION_KINDS = {"generate_audio", "write_lyrics"}
+Task = Literal["music", "instrument", "vocals", "transform", "composition"]
+TAKE_KINDS = {"generate_audio", "compose_music"}
+GENERATION_KINDS = {*TAKE_KINDS, "write_lyrics"}
 SEPARATION_BLOCKER = (
     "No separation model with cleared rights is installed. Every open model checked "
     "(HTDemucs, Open-Unmix, Spleeter, MDX, RoFormer) has weights whose license or "
@@ -64,6 +65,43 @@ class GenerationRequest(_Req):
     backend: Literal["auto", "vulkan", "cpu"] = "auto"
 
 
+class BriefRequest(_Req):
+    text: str = Field(max_length=2000)
+
+
+class BriefOut(BaseModel):
+    """What the keyword reader took from a description (it is not a language model)."""
+
+    genre: str
+    style: Literal["ballad", "pop", "jazz", "ambient"]
+    mood: str
+    bpm: float
+    key: str
+    duration_s: float
+    instruments: list[str]
+    unsupported_instruments: list[str]
+    vocals: bool
+    recommended_engine: Literal["composer", "acestep"]
+    recommended_because: str
+    understood: list[str]
+    assumed: list[str]
+    sections: list[str]
+    planned_duration_s: float
+
+
+class CompositionRequest(_Req):
+    """A structured composition. Fields left out are read from the description."""
+
+    description: str = Field("", max_length=2000)
+    title: str | None = Field(None, min_length=1, max_length=100)
+    style: Literal["ballad", "pop", "jazz", "ambient"] | None = None
+    bpm: float | None = Field(None, ge=40.0, le=200.0)
+    key: str | None = Field(None, max_length=20)
+    duration_s: float | None = Field(None, ge=10.0, le=600.0)
+    instruments: list[str] | None = Field(None, min_length=1, max_length=9)
+    seed: int | None = Field(None, ge=0, le=2**31 - 1)
+
+
 class LyricsRequest(_Req):
     prompt: str = Field(min_length=3, max_length=2000)
     vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
@@ -91,7 +129,16 @@ class EngineInfo(BaseModel):
 
 
 class GenerationCapability(BaseModel):
-    id: Literal["music", "instrument", "vocals", "lyrics", "transform", "reference", "separation"]
+    id: Literal[
+        "composition",
+        "music",
+        "instrument",
+        "vocals",
+        "lyrics",
+        "transform",
+        "reference",
+        "separation",
+    ]
     label: str
     available: bool
     engines: list[str]
@@ -108,12 +155,13 @@ class GenerationCapabilities(BaseModel):
     engines: list[EngineInfo]
     capabilities: list[GenerationCapability]
     instruments: list[InstrumentOut]
+    composer_instruments: list[InstrumentOut]
     default_backend: Literal["vulkan", "cpu"]
 
 
 class GenerationJob(BaseModel):
     id: str
-    kind: Literal["generate_audio", "write_lyrics"]
+    kind: Literal["generate_audio", "compose_music", "write_lyrics"]
     state: str
     progress: float
     message: str | None
@@ -173,6 +221,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
     def timing_key(task: str, engine: str, backend: str, reference: bool = False) -> str:
         if engine == "arranger":
             return "arranger:cpu"
+        if engine == "composer":
+            return compose_job.TIMING_KEY
         variant = "base" if task in ("instrument", "vocals") else "turbo"
         return f"{variant}:{backend}"
 
@@ -187,8 +237,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
             progress=snap["progress"],
             message=snap["message"],
             error=snap["error"],
-            task="lyrics" if lyrics else p["task"],
-            engine="acestep" if lyrics else p["engine"],
+            task="lyrics" if lyrics else p.get("task", "composition"),
+            engine="acestep" if lyrics else p.get("engine", "composer"),
             title="Lyrics" if lyrics else p.get("title", ""),
             run_id=None if lyrics else p["run_id"],
             backend=p.get("backend", "cpu"),
@@ -205,7 +255,7 @@ def build_generation_router(state: EngineState) -> APIRouter:
         for snap in state.jobs.list():
             if snap["kind"] not in GENERATION_KINDS:
                 continue
-            if snap["kind"] == "generate_audio" and (
+            if snap["kind"] in TAKE_KINDS and (
                 root is None or Path(snap["params"]["project_dir"]).resolve() != root
             ):
                 continue
@@ -250,6 +300,17 @@ def build_generation_router(state: EngineState) -> APIRouter:
                 device="GPU (Vulkan)" if device == "vulkan" else "CPU",
             ),
             EngineInfo(
+                id="composer",
+                name="Structured Composition",
+                kind="a complete piece written as notes by X-Sample's rules and rendered one "
+                "instrument at a time with a SoundFont; not a neural model",
+                available=arr is None,
+                reason=arr,
+                license=f"FluidSynth LGPL-2.1; {runtime.SOUNDFONT_LICENSE}",
+                version=f"FluidSynth {runtime.FLUIDSYNTH_VERSION}, {runtime.SOUNDFONT}",
+                device="CPU",
+            ),
+            EngineInfo(
                 id="arranger",
                 name="Arranger + FluidSynth",
                 kind="notes written from the analysis (beats, chords, key), played by a "
@@ -276,6 +337,14 @@ def build_generation_router(state: EngineState) -> APIRouter:
             )
 
         caps = [
+            cap(
+                "composition",
+                "Compose a piece with separate instrument tracks",
+                {"composer": arr},
+                "X-Sample writes the notes (form, harmony, melodies, accompaniment) and renders "
+                "each instrument by itself, so every instrument is its own editable track. "
+                "Instrumental only.",
+            ),
             cap(
                 "music",
                 "Generate music from a description",
@@ -331,17 +400,41 @@ def build_generation_router(state: EngineState) -> APIRouter:
             instruments=[
                 InstrumentOut(id=k, label=str(v["label"])) for k, v in arranger.INSTRUMENTS.items()
             ],
+            composer_instruments=[
+                InstrumentOut(id=k, label=str(v["label"])) for k, v in composer.INSTRUMENTS.items()
+            ],
             default_backend=device,
         )
+
+    @api.post("/generation/brief", response_model=BriefOut, tags=["generation"])
+    def read_brief(req: BriefRequest) -> dict[str, Any]:
+        """Read a description with the keyword reader and plan the form it would get."""
+        found = brief.interpret(req.text)
+        spec = composer.Spec(
+            title="-",
+            style=found["style"],
+            bpm=found["bpm"],
+            tonic=found["tonic"],
+            mode=found["mode"],
+            duration_s=found["duration_s"],
+            instruments=tuple(found["instruments"]) or ("piano",),
+            seed=0,
+        )
+        made = composer.Composer(spec)
+        return {
+            **found,
+            "sections": [f"{s.name} ({s.bars} bars)" for s in made.sections],
+            "planned_duration_s": round(made.end, 1),
+        }
 
     @api.get("/generation/estimate", response_model=Estimate, tags=["generation"])
     def estimate(
         task: Task,
         seconds: float,
-        engine: Literal["acestep", "arranger"] = "acestep",
+        engine: Literal["acestep", "arranger", "composer"] = "acestep",
         backend: Literal["auto", "vulkan", "cpu"] = "auto",
     ) -> Estimate:
-        dev = "cpu" if engine == "arranger" else backend_for(backend)
+        dev = "cpu" if engine != "acestep" else backend_for(backend)
         key = timing_key(task, engine, dev)
         return Estimate(
             seconds=runtime.estimate_seconds(paths, key, max(1.0, seconds)),
@@ -355,6 +448,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
         "/project/generations", response_model=GenerationJob, status_code=202, tags=["generation"]
     )
     def start(req: GenerationRequest) -> GenerationJob:
+        if req.task == "composition":
+            raise ProjectError("Compositions are started with POST /project/compositions")
         root = svc.root()
         engine = req.engine or "acestep"
         if req.task != "instrument" and engine == "arranger":
@@ -492,6 +587,63 @@ def build_generation_router(state: EngineState) -> APIRouter:
         )
         return view(job.snapshot())
 
+    @api.post(
+        "/project/compositions", response_model=GenerationJob, status_code=202, tags=["generation"]
+    )
+    def compose(req: CompositionRequest) -> GenerationJob:
+        """Write and render a structured composition as a take with one file per instrument."""
+        root = svc.root()
+        problem = runtime.arranger_problem(paths)
+        if problem is not None:
+            raise ConflictError(problem)
+        found = brief.interpret(req.description)
+        tonic, mode = found["tonic"], found["mode"]
+        if req.key:
+            key = brief.parse_key(req.key)
+            if key is None:
+                raise ProjectError("Write the key like 'D minor' or 'Bb major'")
+            tonic, mode = key
+        style = req.style or found["style"]
+        key_name = f"{composer.KEY_NAMES[tonic]} {mode}"
+        spec = composer.Spec(
+            title=(req.title or f"{found['genre'] or style} in {key_name}").strip()[:100],
+            style=style,
+            bpm=req.bpm if req.bpm is not None else found["bpm"],
+            tonic=tonic,
+            mode=mode,
+            duration_s=req.duration_s if req.duration_s is not None else found["duration_s"],
+            instruments=tuple(req.instruments or found["instruments"]),
+            seed=req.seed if req.seed is not None else secrets.randbelow(2**31),
+        )
+        try:
+            spec.check()
+        except composer.CompositionError as exc:
+            raise ProjectError(str(exc)) from exc
+        run_id = uuid.uuid4().hex
+        params: dict[str, Any] = {
+            "project_dir": str(root),
+            "data_dir": str(state.settings.data_dir),
+            "run_id": run_id,
+            "prompt": req.description.strip(),
+            "sample_rate": svc.view_required().sample_rate,
+            "title": spec.title,
+            "style": spec.style,
+            "bpm": spec.bpm,
+            "tonic": spec.tonic,
+            "mode": spec.mode,
+            "duration_s": spec.duration_s,
+            "instruments": list(spec.instruments),
+            "seed": spec.seed,
+        }
+        try:
+            job = state.jobs.submit("compose_music", params)
+        except JobRejectedError as exc:
+            raise ConflictError(str(exc)) from exc
+        estimates[job.id] = runtime.estimate_seconds(
+            paths, compose_job.TIMING_KEY, spec.duration_s
+        ) * max(1.0, len(spec.instruments) / 4)
+        return view(job.snapshot())
+
     @api.get("/project/generations", response_model=Generations, tags=["generation"])
     def list_generations() -> Generations:
         root = svc.root()
@@ -547,8 +699,6 @@ def build_generation_router(state: EngineState) -> APIRouter:
 
             at = svc.read(where)
         title = str((req.track_name if req is not None else None) or meta.get("title") or "Take")
-        dest = svc.new_incoming_path(".wav")
-        shutil.copyfile(folder / generation_job.TAKE_AUDIO, dest)
         keep = (
             "id",
             "task",
@@ -568,23 +718,50 @@ def build_generation_router(state: EngineState) -> APIRouter:
             "created_at",
             "notes",
         )
-        try:
-            job = state.jobs.submit(
-                "import_audio",
+        described = {k: meta[k] for k in keep if k in meta}
+        rate = svc.view_required().sample_rate
+        # A composition goes in as one track per instrument, in the order of the score.
+        items: list[tuple[Path, str, dict[str, Any]]] = []
+        comp = meta.get("composition") or {}
+        for part in meta.get("parts") or []:
+            try:
+                file = layout.resolve_inside(folder, str(part["file"]))
+            except ValueError:
+                raise ConflictError("This take lists a file outside its own folder") from None
+            if not file.is_file():
+                raise ConflictError(f"The {part['name']} track of this take is missing")
+            about = {
+                **described,
+                "part": part["slug"],
+                "composition": {k: comp.get(k) for k in ("bpm", "key", "meter", "style", "bars")},
+                "measurements": part.get("measurements"),
+                "mix": {k: part.get(k) for k in ("gain_db", "pan", "reverb_send", "highpass_hz")},
+            }
+            items.append((file, str(part["name"]), about))
+        if not items:
+            items.append((folder / generation_job.TAKE_AUDIO, title, described))
+        imports: list[dict[str, Any]] = []
+        for file, name, about in items:
+            dest = svc.new_incoming_path(".wav")
+            shutil.copyfile(file, dest)
+            imports.append(
                 {
                     "project_dir": str(root),
                     "incoming_path": str(dest),
-                    "original_name": f"{layout.safe_stem(title, 'take')}.wav",
-                    "sample_rate": svc.view_required().sample_rate,
+                    "original_name": f"{layout.safe_stem(name, 'take')}.wav",
+                    "sample_rate": rate,
                     "channels": "keep",
                     "origin": "generated",
-                    "generation": {k: meta[k] for k in keep if k in meta},
+                    "generation": about,
                     "place_at": at,
-                    "track_name": title[:120],
-                },
+                    "track_name": name[:120],
+                }
             )
+        try:
+            job = state.jobs.submit("import_audio", {**imports[0], "chain": imports[1:]})
         except JobRejectedError as exc:
-            dest.unlink(missing_ok=True)
+            for item in imports:
+                Path(item["incoming_path"]).unlink(missing_ok=True)
             raise ConflictError(str(exc)) from exc
         meta["accepted_at"] = datetime.now(UTC).isoformat(timespec="seconds")
         (folder / generation_job.TAKE_META).write_text(json.dumps(meta, indent=1), "utf-8")

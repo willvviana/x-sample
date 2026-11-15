@@ -243,3 +243,94 @@ test("a take is listened to, added to the Editor on its own track, and discarded
   await expect(page.getByTestId("clip")).toHaveCount(1);
   expect(consoleErrors).toEqual([]);
 });
+
+test("Create reads the brief, and a composition take becomes separate tracks in the Editor", async ({
+  page,
+  consoleErrors,
+}) => {
+  await projectWithTone(page, `Composition ${String(Date.now())}`);
+  const before = await view(page);
+  const runId = "e".repeat(32);
+  const folder = join(before.path, "generated", runId);
+  mkdirSync(join(folder, "stems"), { recursive: true });
+  const measurements = {
+    ...{ sample_rate: 48000, channels: 2, frames: 144000, duration_s: 3.0, peak: 0.125 },
+    ...{ peak_dbfs: -18.06, rms: 0.088, rms_dbfs: -21.1, clipped_samples: 0 },
+    ...{ silent_seconds: 0, silent_fraction: 0, non_finite_blocks: 0 },
+  };
+  const parts = [
+    { slug: "piano", name: "Piano", hz: 440 },
+    { slug: "violin", name: "Violin", hz: 660 },
+    { slug: "bass", name: "Bass", hz: 110 },
+  ];
+  for (const part of parts) {
+    execFileSync("ffmpeg", [
+      ...["-y", "-loglevel", "error", "-i", makeTone(`${part.slug}.wav`, part.hz)],
+      ...["-c:a", "pcm_s24le", join(folder, "stems", `${part.slug}.wav`)],
+    ]);
+  }
+  execFileSync("ffmpeg", [
+    ...["-y", "-loglevel", "error", "-i", makeTone("mix.wav", 550)],
+    ...["-c:a", "pcm_s24le", join(folder, "take.wav")],
+  ]);
+  writeFileSync(
+    join(folder, "take.json"),
+    JSON.stringify({
+      id: runId,
+      task: "composition",
+      engine: "composer",
+      title: "Test piece (test fixture)",
+      prompt: "a test",
+      lyrics: "",
+      instrument: null,
+      vocal_kind: null,
+      fidelity: 1.0,
+      seed: 3,
+      source_id: null,
+      reference_source_id: null,
+      device: "cpu",
+      created_at: "2026-11-15T10:00:00+00:00",
+      notes: ["Written by the e2e test, not by the composer."],
+      model: { name: "e2e test fixture", kind: "FFmpeg tones", license: "n/a" },
+      composition: {
+        ...{ bpm: 76, key: "D minor", meter: "4/4", style: "ballad", bars: 2 },
+        sections: [{ name: "Main theme", role: "theme", start_s: 0.3, end_s: 3.0 }],
+      },
+      parts: parts.map((part) => ({
+        ...{ slug: part.slug, name: part.name, file: `stems/${part.slug}.wav`, notes: 4 },
+        ...{ gain_db: -3, pan: 64, reverb_send: 40, highpass_hz: 30, measurements },
+      })),
+      measurements,
+      timings: { wall_s: 1.0, audio_s: 3.0 },
+      file: "take.wav",
+    }),
+  );
+
+  await page.getByTestId("tab-create").click();
+  await page
+    .getByTestId("create-description")
+    .fill("A 3-minute emotional R&B instrumental with piano, violin, warm bass and subtle drums");
+  const understood = page.getByTestId("create-understood");
+  await expect(understood).toContainText("genre R&B");
+  await expect(understood).toContainText("length 180 s");
+  await expect(understood).toContainText("instruments piano, violin, bass, drums");
+  await expect(understood).toContainText("not a language model");
+  // No runtime in the e2e engine: nothing is offered.
+  await expect(page.getByTestId("create-generate")).toBeDisabled();
+
+  const take = page.getByTestId("take");
+  await expect(take).toHaveCount(1, { timeout: 10_000 });
+  await expect(take.getByTestId("take-composition")).toContainText("D minor, 76 bpm");
+  await expect(take.getByTestId("take-composition")).toContainText("Piano, Violin, Bass");
+  await expect(take.getByTestId("take-accept")).toHaveText("Add 3 tracks to the Editor");
+  await take.getByTestId("take-accept").click();
+  // Accepting a composition opens the Editor with one track per instrument, in order.
+  await expect(page.getByTestId("workspace")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("clip")).toHaveCount(4, { timeout: 30_000 });
+  const after = await view(page);
+  expect(after.tracks.map((t) => t.name).slice(-3)).toEqual(["Piano", "Violin", "Bass"]);
+  expect(after.sources.filter((s) => s.origin === "generated")).toHaveLength(3);
+  await page.getByTestId("tab-create").click();
+  await page.getByTestId("create-clear").click();
+  expect(consoleErrors, consoleErrors.join(" | ")).toEqual([]);
+});

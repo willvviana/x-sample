@@ -333,3 +333,10 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
 - Proof of concept (12 bars) first, then the full piece; one revision from measurements
   (loudness range 13.6 to 10.9 LU). ACE-Step made one stereo comparison mix.
 - Not done: pan and effects in the Editor, a compose route or UI, listening.
+
+## v0.3.0 phase 1: Structured Composition from Create (2026-11-15)
+
+State and plan: `docs/V030.md`. Decision: ADR-0026. Evidence: `docs/GENERATION.md`,
+"Structured Composition". Engine pytest 808 passed; `pytest -m generation
+tests/test_composition_models.py` 2 passed; ruff, mypy clean; `npm run check` clean;
+`npm run test:e2e` 225 passed. `-m gpu` was not rerun (no change touches inference).

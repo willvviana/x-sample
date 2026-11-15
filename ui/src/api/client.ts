@@ -41,12 +41,14 @@ export type GenerationJob = components["schemas"]["GenerationJob"];
 export type GenerationRequest = components["schemas"]["GenerationRequest"];
 export type GenerationIntent = components["schemas"]["Intent"];
 export type GenerationEstimate = components["schemas"]["Estimate"];
+export type BriefReading = components["schemas"]["BriefOut"];
+export type CompositionRequest = components["schemas"]["CompositionRequest"];
 
 /** What made a take, as the engine wrote it next to the audio (generated/<id>/take.json). */
 export interface Take {
   id: string;
-  task: "music" | "instrument" | "vocals" | "transform";
-  engine: "acestep" | "arranger";
+  task: "music" | "instrument" | "vocals" | "transform" | "composition";
+  engine: "acestep" | "arranger" | "composer";
   title: string;
   prompt: string;
   lyrics: string;
@@ -71,6 +73,17 @@ export interface Take {
   };
   similarity_to_source?: { loudness_contour: number; harmony: number } | null;
   timings: { wall_s: number; audio_s: number };
+  /** A structured composition: what was written, and one entry per instrument track. */
+  composition?: {
+    bpm: number;
+    key: string;
+    meter: string;
+    style: string;
+    bars: number;
+    sections: { name: string; role: string; start_s: number; end_s: number }[];
+    loudness?: { integrated_lufs?: number | null; true_peak_dbtp?: number | null };
+  };
+  parts?: { slug: string; name: string; notes: number; gain_db: number }[];
 }
 
 export interface Generations {
@@ -481,6 +494,17 @@ export class EngineClient {
   }
   discardTake(id: string): Promise<void> {
     return this.del(`/api/project/generations/${encodeURIComponent(id)}`);
+  }
+  /** What the engine's keyword reader takes from a description, and the form it would get. */
+  readBrief(text: string, signal?: AbortSignal): Promise<BriefReading> {
+    return this.request("/api/generation/brief", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+      ...(signal ? { signal } : {}),
+    });
+  }
+  startComposition(body: CompositionRequest): Promise<GenerationJob> {
+    return this.post("/api/project/compositions", body);
   }
   writeLyrics(prompt: string, language = "en"): Promise<GenerationJob> {
     return this.post("/api/generation/lyrics", { prompt, vocal_language: language });

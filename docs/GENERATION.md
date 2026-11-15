@@ -8,6 +8,7 @@ online service is called.
 
 | Capability | Status | How |
 |---|---|---|
+| Complete piece with separate instrument tracks | **Working** | Structured Composition (ADR-0026), see below |
 | Music from a description | **Working** | ACE-Step 1.5 turbo, 5 s to 8 min |
 | Add an instrument on its own track | **Working** | ACE-Step 1.5 base (`lego`), or the arranger (notes from the analysis, SoundFont) |
 | Sung lead / background vocals from lyrics | **Partial** | ACE-Step 1.5 base (`lego`, vocals / backing vocals). Audio is produced and placed; whether the words are sung intelligibly has not been measured or listened to |
@@ -206,3 +207,29 @@ Repeating the lyrics test showed that the language model's CPU output also fails
 check about one time in three (2 of 6 runs), which failed the whole lyrics job. The model is
 now asked up to three times on CPU (with another seed when the request fixed one) and the
 take's notes say so. Lyrics stay **Partial**.
+
+## Structured Composition (ADR-0026, 2026-11-15)
+
+Create's second engine. X-Sample writes the notes (`generation/composer.py`, rule-based, not a
+neural model) and renders each instrument by itself with FluidSynth and GeneralUser GS, so a
+take is a mix to listen to plus one genuine track per instrument, their MIDI files and
+`score.json` with every note. Instruments: piano, violin, cello, flute, strings, guitar,
+synth pad, bass, drums. Feels: ballad (R&B, soul, cinematic, orchestral), pop, jazz, ambient.
+Instrumental only, 4/4 only.
+
+The description is read by a keyword reader (`generation/brief.py`), which shows what it
+understood and what it assumed; every field can be set explicitly. "Automatic" uses
+Structured Composition unless the brief asks for vocals, a reference recording or an
+instrument it does not have.
+
+Verified on the reference machine:
+
+| What | Result |
+|---|---|
+| GUI run of the owner's brief (Create, Structured Composition, piano/violin/bass/drums, 76 bpm, 180 s) | take after 14.6 s on CPU; 185.8 s, A minor, 57 bars; preview served; 4 tracks in the Editor; piano gain changed; closed, reopened identical with no issues; mix exported (24-bit WAV, 185.8 s). No console error, no request left 127.0.0.1. Log and screenshots: `%LOCALAPPDATA%\X-Sample\evaluations\2026-11-15-v030\create-walk\` |
+| Exported mix, measured | sample peak -3.9 dBFS, true peak -3.9 dBTP, 0 clipped samples, no silence inside the piece, 0 click candidates, -21.2 LUFS integrated (unmastered), loudness range 11.3 LU |
+| `pytest -m generation tests/test_composition_models.py` | the mix equals the sum of its parts; the project export equals the mix; muting the violin removes exactly the violin; the same seed renders the same audio; a cancelled run leaves no folder |
+| Lengths | the score is written inside its duration for 10, 20, 30, 60, 120, 180, 300 and 600 s in all four feels (unit test). Rendered, accepted, closed, reopened identical and exported through a real engine (API, not GUI): 300 s asked (4 instruments) gave 304.9 s, 65 bars, composed in 22.2 s, tracks placed in 7.7 s, export 1.0 s; 600 s asked (7 instruments) gave 602.7 s, 189 bars, composed in 46.2 s, tracks placed in 29.8 s, export 2.0 s. Both exports: peak -3.0 dBFS, 0 clipped samples, no internal silence, 0 click candidates. Peak worker memory (RSS of the engine's children): 190 MiB while composing, 151 MiB while importing and exporting. `%LOCALAPPDATA%\X-Sample\evaluations\2026-11-15-v030\long-compositions\long_compositions.json` |
+
+Not verified: how any of it sounds. The form and patterns are those of the piece the owner
+approved, but the melodies of a new piece are written by rule and nobody has listened to one.

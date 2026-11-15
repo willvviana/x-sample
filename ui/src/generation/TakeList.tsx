@@ -15,7 +15,26 @@ interface Props {
   onAccepted?: (take: Take) => void;
 }
 
+/** Wait until every instrument of an accepted composition is a track of the project. */
+async function tracksArrived(client: EngineClient, take: Take): Promise<void> {
+  const wanted = take.parts?.length ?? 1;
+  for (let i = 0; i < 600; i += 1) {
+    const view = await client.currentProject();
+    const have = (view?.sources ?? []).filter(
+      (s) => (s.generation as { id?: string } | null | undefined)?.id === take.id,
+    ).length;
+    if (have >= wanted) return;
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+  }
+  throw new Error("The tracks were not added in time; look at the jobs on the System page.");
+}
+
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
+
+function formatClock(seconds: number): string {
+  const whole = Math.round(seconds);
+  return `${String(Math.floor(whole / 60))}:${String(whole % 60).padStart(2, "0")}`;
+}
 
 function db(value: number | null): string {
   return value === null ? "silent" : `${value.toFixed(1)} dBFS`;
@@ -117,7 +136,7 @@ export function TakeList({
 
   const jobs = (generations?.jobs ?? []).filter(
     (j) =>
-      j.kind === "generate_audio" &&
+      (j.kind === "generate_audio" || j.kind === "compose_music") &&
       (ACTIVE.has(j.state) || j.state === "failed") &&
       (!tasks || tasks.includes(j.task as Take["task"])),
   );
@@ -147,10 +166,17 @@ export function TakeList({
               </div>
               <p className="muted small">
                 {m.duration_s.toFixed(1)} s · {take.device === "vulkan" ? "GPU (Vulkan)" : "CPU"} ·
-                made in {take.timings.wall_s.toFixed(0)} s · fidelity{" "}
-                {Math.round(take.fidelity * 100)}% · seed {take.seed}
+                made in {take.timings.wall_s.toFixed(0)} s
+                {take.composition ? "" : ` · fidelity ${String(Math.round(take.fidelity * 100))}%`}{" "}
+                · seed {take.seed}
                 {source ? ` · over “${source.original_name}”` : ""}
               </p>
+              {take.composition && take.parts && (
+                <p className="small" data-testid="take-composition">
+                  {take.composition.key}, {take.composition.bpm} bpm, {take.composition.bars} bars ·
+                  separate tracks: {take.parts.map((part) => part.name).join(", ")}
+                </p>
+              )}
               <div className="row wrap">
                 <button
                   type="button"
@@ -186,6 +212,7 @@ export function TakeList({
                     setBusy(take.id);
                     client
                       .acceptTake(take.id)
+                      .then(() => tracksArrived(client, take))
                       .then(() => {
                         onAccepted?.(take);
                         onChanged();
@@ -199,7 +226,13 @@ export function TakeList({
                   }}
                   data-testid="take-accept"
                 >
-                  {take.accepted_at ? "Add again" : "Add to the Editor"}
+                  {busy === take.id
+                    ? "Adding…"
+                    : take.accepted_at
+                      ? "Add again"
+                      : take.parts
+                        ? `Add ${String(take.parts.length)} tracks to the Editor`
+                        : "Add to the Editor"}
                 </button>
                 {onRegenerate && (
                   <button
@@ -235,6 +268,17 @@ export function TakeList({
                   {take.model.license}.
                 </p>
                 {take.prompt && <p>Request: {take.prompt}</p>}
+                {take.composition && (
+                  <p data-testid="take-sections">
+                    Sections:{" "}
+                    {take.composition.sections
+                      .map((sec) => `${sec.name} (${formatClock(sec.start_s)})`)
+                      .join(", ")}
+                    .
+                    {typeof take.composition.loudness?.integrated_lufs === "number" &&
+                      ` Loudness of the unmastered mix: ${take.composition.loudness.integrated_lufs.toFixed(1)} LUFS.`}
+                  </p>
+                )}
                 {take.fidelity_mapping && <p>Fidelity: {take.fidelity_mapping}</p>}
                 <p data-testid="take-measured">
                   Measured: peak {db(m.peak_dbfs)}, level {db(m.rms_dbfs)}, {m.clipped_samples}{" "}

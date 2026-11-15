@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type { EngineClient, GenerationJob, ProjectView } from "../api/client";
+import type { BriefReading, EngineClient, GenerationJob, ProjectView } from "../api/client";
 import { capability } from "../generation/capability";
 import { fidelityEffect, useFidelity } from "../generation/fidelity";
 import { TakeList } from "../generation/TakeList";
@@ -14,8 +14,12 @@ interface Props {
   onChanged: () => void;
 }
 
+type EngineChoice = "auto" | "composer" | "acestep";
+
 interface Brief {
   description: string;
+  title: string;
+  engine: EngineChoice;
   genre: string;
   mood: string;
   tempo: string;
@@ -28,6 +32,8 @@ interface Brief {
 
 const EMPTY: Brief = {
   description: "",
+  title: "",
+  engine: "auto",
   genre: "",
   mood: "",
   tempo: "",
@@ -38,11 +44,32 @@ const EMPTY: Brief = {
   lyrics: "",
 };
 const BRIEF_KEY = "xsample.create.brief";
-const INSTRUMENTS = ["Drums", "Bass", "Guitar", "Piano", "Synth", "Strings", "Brass", "Percussion"];
+/** `composer` is the instrument's name in Structured Composition; without one only ACE-Step. */
+const INSTRUMENTS: readonly { label: string; composer?: string }[] = [
+  { label: "Piano", composer: "piano" },
+  { label: "Violin", composer: "violin" },
+  { label: "Cello", composer: "cello" },
+  { label: "Flute", composer: "flute" },
+  { label: "Strings", composer: "strings" },
+  { label: "Guitar", composer: "guitar" },
+  { label: "Synth", composer: "synth" },
+  { label: "Bass", composer: "bass" },
+  { label: "Drums", composer: "drums" },
+  { label: "Brass" },
+  { label: "Percussion" },
+];
+const LENGTHS: readonly { label: string; seconds: number }[] = [
+  { label: "30 s", seconds: 30 },
+  { label: "1 min", seconds: 60 },
+  { label: "2 min", seconds: 120 },
+  { label: "3 min", seconds: 180 },
+  { label: "5 min", seconds: 300 },
+];
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
-/** The six things Create is about, in the order the page has always listed them. */
+/** The things Create is about, in the order the page lists them. */
 const ROWS: readonly { name: string; ids: readonly string[] }[] = [
+  { name: "Compose a piece with separate instrument tracks", ids: ["composition"] },
   { name: "Generate music from a description", ids: ["music"] },
   { name: "Generate or add instruments", ids: ["instrument"] },
   { name: "Generate vocals and lyrics", ids: ["vocals", "lyrics"] },
@@ -61,7 +88,7 @@ function loadBrief(): Brief {
   return EMPTY;
 }
 
-/** The text the model is given: the description plus the brief's other fields, in words. */
+/** The text the engine is given: the description plus the brief's other fields, in words. */
 function briefPrompt(brief: Brief): string {
   const parts = [brief.description.trim(), brief.genre.trim(), brief.mood.trim()];
   if (brief.instruments.length > 0) parts.push(brief.instruments.join(", ").toLowerCase());
@@ -73,9 +100,10 @@ function briefPrompt(brief: Brief): string {
 }
 
 /**
- * Create makes new music from a brief with the installed generation model. The result is a
- * take in the open project (one is made if none is open): listen first, then add it to the
- * Editor. When no model is installed the page says so and generates nothing.
+ * Create makes new music from a brief. Structured Composition writes the notes and renders
+ * every instrument as its own track; AI Audio Generation (ACE-Step) writes one stereo
+ * recording. The result is a take in the open project (one is made if none is open): listen
+ * first, then add it to the Editor. What is not installed is said, and nothing is simulated.
  */
 export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
   const [brief, setBrief] = useState<Brief>(loadBrief);
@@ -85,6 +113,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [lyricsJob, setLyricsJob] = useState<GenerationJob>();
+  const [reading, setReading] = useState<BriefReading>();
   const loadCaps = useCallback(() => client.generationCapabilities(), [client]);
   const caps = usePolling(loadCaps, 20000).data;
   const hasProject = project !== undefined;
@@ -130,14 +159,63 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
     setBrief((b) => ({ ...b, [key]: value }));
   };
 
-  const music = capability(caps, "music");
-  const lyricsCap = capability(caps, "lyrics");
-  const available = music?.available === true;
   const prompt = briefPrompt(brief);
-  const seconds = Math.max(5, Math.min(480, Number(brief.seconds) || 30));
+  // What the engine's reader takes from the brief, shown before anything is generated.
+  useEffect(() => {
+    if (prompt.length < 3) {
+      setReading(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      client.readBrief(prompt, controller.signal).then(setReading, () => {
+        // The reading is a convenience; Generate reports real errors.
+      });
+    }, 400);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [client, prompt]);
+
+  const music = capability(caps, "music");
+  const composition = capability(caps, "composition");
+  const lyricsCap = capability(caps, "lyrics");
+  const canCompose = composition?.available === true;
+  const canGenerate = music?.available === true;
   const usableReference =
     reference && project?.id === reference.projectId ? reference.sourceId : undefined;
-  const needsLyrics = brief.vocals !== "none" && !brief.lyrics.trim();
+  const wantsVocals = brief.vocals !== "none";
+  // Automatic: the engine that can do what the brief asks; separate tracks when both can.
+  let engine: "composer" | "acestep";
+  let why: string;
+  if (brief.engine !== "auto") {
+    engine = brief.engine;
+    why = "chosen in the brief";
+  } else if (wantsVocals || usableReference) {
+    engine = "acestep";
+    why = wantsVocals
+      ? "the brief asks for vocals, which Structured Composition cannot write"
+      : "a reference recording is followed by the audio model";
+  } else if (reading?.recommended_engine === "acestep") {
+    engine = "acestep";
+    why = reading.recommended_because;
+  } else if (!canCompose && canGenerate) {
+    engine = "acestep";
+    why = "Structured Composition is not installed";
+  } else {
+    engine = "composer";
+    why = "every instrument gets its own editable track";
+  }
+  const composer = engine === "composer";
+  const available = composer ? canCompose : canGenerate;
+  const anyAvailable = canCompose || canGenerate;
+  const limit = composer ? 600 : 480;
+  const seconds = Math.max(composer ? 10 : 5, Math.min(limit, Number(brief.seconds) || 30));
+  const needsLyrics = !composer && wantsVocals && !brief.lyrics.trim();
+  const chosen = INSTRUMENTS.filter((i) => brief.instruments.includes(i.label));
+  const notComposable = chosen.filter((i) => !i.composer).map((i) => i.label);
+  const blocked = composer && (wantsVocals || usableReference !== undefined);
   const fail = (err: unknown) => {
     setError(err instanceof Error ? err.message : String(err));
   };
@@ -149,12 +227,25 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
     const ensureProject = project
       ? Promise.resolve(project)
       : client.createProject(
-          `Create ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".")}`,
+          brief.title.trim() ||
+            `Create ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".")}`,
           48000,
         );
     ensureProject
       .then(() => {
         onChanged();
+        if (composer) {
+          const ids = chosen.flatMap((i) => (i.composer ? [i.composer] : []));
+          const tempo = Number(brief.tempo);
+          return client.startComposition({
+            description: prompt,
+            title: brief.title.trim() || null,
+            bpm: tempo >= 40 && tempo <= 200 ? tempo : null,
+            key: brief.key.trim() || null,
+            duration_s: seconds,
+            instruments: ids.length > 0 ? ids : null,
+          });
+        }
         return client.startGeneration({
           task: "music",
           engine: "acestep",
@@ -170,7 +261,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
       })
       .then((job) => {
         setNote(
-          `Generating ${String(seconds)} s` +
+          `${composer ? "Composing" : "Generating"} ${String(seconds)} s` +
             (job.estimate_s !== null ? `, about ${String(Math.round(job.estimate_s))} s` : "") +
             ". It appears under Takes when it is done.",
         );
@@ -188,16 +279,16 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
         <div>
           <h2>Create</h2>
           <p className="muted small">
-            Describe the music you want. It is generated on this computer
-            {music?.engines.length ? " by ACE-Step 1.5" : ""}; the brief is not sent anywhere.
+            Describe the music you want. It is written and rendered on this computer; the brief is
+            not sent anywhere.
           </p>
         </div>
         {/* Until the engine has answered, neither "ready" nor "unavailable" is known. */}
         <span
-          className={`badge ${available ? "ok" : caps ? "warn" : "info"}`}
+          className={`badge ${anyAvailable ? "ok" : caps ? "warn" : "info"}`}
           data-testid="create-status"
         >
-          {available ? "Generation ready" : caps ? "Generation unavailable" : "Checking…"}
+          {anyAvailable ? "Generation ready" : caps ? "Generation unavailable" : "Checking…"}
         </span>
       </section>
 
@@ -215,13 +306,41 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               rows={4}
               maxLength={1500}
               value={brief.description}
-              placeholder="A slow, warm instrumental with brushed drums and upright bass"
+              placeholder="A 3-minute emotional R&B instrumental with piano, violin, warm bass and subtle drums"
               onChange={(e) => {
                 set("description", e.target.value);
               }}
               data-testid="create-description"
             />
           </label>
+          <div className="field-pair">
+            <label>
+              Engine
+              <select
+                value={brief.engine}
+                onChange={(e) => {
+                  set("engine", e.target.value as EngineChoice);
+                }}
+                data-testid="create-engine"
+              >
+                <option value="auto">Automatic</option>
+                <option value="composer">Structured Composition (separate tracks)</option>
+                <option value="acestep">AI Audio Generation (ACE-Step)</option>
+              </select>
+            </label>
+            <label>
+              Title
+              <input
+                value={brief.title}
+                maxLength={100}
+                placeholder="Optional"
+                onChange={(e) => {
+                  set("title", e.target.value);
+                }}
+                data-testid="create-title"
+              />
+            </label>
+          </div>
           <div className="field-pair">
             <label>
               Genre
@@ -255,6 +374,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                 onChange={(e) => {
                   set("tempo", e.target.value);
                 }}
+                data-testid="create-tempo"
               />
             </label>
             <label>
@@ -266,6 +386,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                 onChange={(e) => {
                   set("key", e.target.value);
                 }}
+                data-testid="create-key"
               />
             </label>
             <label>
@@ -273,7 +394,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               <input
                 type="number"
                 min={5}
-                max={480}
+                max={limit}
                 value={brief.seconds}
                 onChange={(e) => {
                   set("seconds", e.target.value);
@@ -282,23 +403,38 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               />
             </label>
           </div>
+          <div className="row wrap" aria-label="Length presets">
+            {LENGTHS.map((length) => (
+              <button
+                key={length.label}
+                type="button"
+                className="secondary"
+                aria-pressed={Number(brief.seconds) === length.seconds}
+                onClick={() => {
+                  set("seconds", String(length.seconds));
+                }}
+              >
+                {length.label}
+              </button>
+            ))}
+          </div>
           <fieldset className="chips">
             <legend>Instruments</legend>
-            {INSTRUMENTS.map((name) => (
-              <label key={name} className="check">
+            {INSTRUMENTS.map(({ label }) => (
+              <label key={label} className="check">
                 <input
                   type="checkbox"
-                  checked={brief.instruments.includes(name)}
+                  checked={brief.instruments.includes(label)}
                   onChange={(e) => {
                     set(
                       "instruments",
                       e.target.checked
-                        ? [...brief.instruments, name]
-                        : brief.instruments.filter((i) => i !== name),
+                        ? [...brief.instruments, label]
+                        : brief.instruments.filter((i) => i !== label),
                     );
                   }}
                 />
-                {name}
+                {label}
               </label>
             ))}
           </fieldset>
@@ -353,7 +489,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               </div>
             </>
           )}
-          {usableReference && (
+          {usableReference && !composer && (
             <>
               <label>
                 Fidelity to the reference: <strong>{fidelity}%</strong>
@@ -372,15 +508,30 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               <p className="muted small">{fidelityEffect("music", "acestep", fidelity, true)}</p>
             </>
           )}
+          {reading && (
+            <div className="notice info small" data-testid="create-understood">
+              <strong>How the brief is read</strong> (by a keyword reader, not a language model):{" "}
+              {reading.understood.length > 0 ? reading.understood.join("; ") : "nothing specific"}.
+              {reading.assumed.length > 0 && ` Assumed: ${reading.assumed.join("; ")}.`}
+              {composer && (
+                <>
+                  {" "}
+                  Planned form, about {Math.round(reading.planned_duration_s)} s at{" "}
+                  {reading.duration_s === seconds ? "this" : "the described"} length:{" "}
+                  {reading.sections.join(", ")}, final chord.
+                </>
+              )}
+            </div>
+          )}
           <div className="row">
             <button
               type="button"
-              disabled={!available || busy || prompt.length < 3 || needsLyrics}
+              disabled={!available || busy || prompt.length < 3 || needsLyrics || blocked}
               aria-describedby="generate-why"
               onClick={generate}
               data-testid="create-generate"
             >
-              Generate
+              {composer ? "Compose" : "Generate"}
             </button>
             <button
               type="button"
@@ -393,25 +544,42 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               Clear brief
             </button>
           </div>
-          {available ? (
-            <p id="generate-why" className="muted small" data-testid="create-why">
-              {needsLyrics
-                ? "Write or generate the lyrics to sing, or choose no vocals."
-                : `Generates ${String(seconds)} s of stereo audio with ACE-Step 1.5 on ${
-                    caps?.default_backend === "vulkan" ? "the GPU" : "the CPU"
-                  }${usableReference ? ", following the reference recording" : ""}. ${
-                    project ? "" : "A new project is made to hold it. "
-                  }One generation is at most 8 minutes; longer pieces are not joined automatically.`}
-            </p>
-          ) : !caps ? (
+          {!caps ? (
             <p id="generate-why" className="muted small" data-testid="create-why">
               Asking the engine what is installed…
             </p>
-          ) : (
+          ) : !anyAvailable ? (
             <p id="generate-why" className="notice warn small" data-testid="create-why">
               Generate is off: X-Sample has no generative model installed, and it does not call any
               online service. Nothing is generated or simulated here.
               {music?.reason ? ` (${music.reason}.)` : ""}
+            </p>
+          ) : !available ? (
+            <p id="generate-why" className="notice warn small" data-testid="create-why">
+              {composer ? "Structured Composition" : "AI Audio Generation"} is not available:{" "}
+              {(composer ? composition?.reason : music?.reason) ?? "not installed"}. Choose the
+              other engine.
+            </p>
+          ) : (
+            <p id="generate-why" className="muted small" data-testid="create-why">
+              <strong data-testid="create-engine-used">
+                {composer ? "Structured Composition" : "AI Audio Generation (ACE-Step 1.5)"}
+              </strong>{" "}
+              ({why}).{" "}
+              {composer
+                ? blocked
+                  ? "It writes instrumental music only and follows no reference: choose no vocals and remove the reference, or use AI Audio Generation."
+                  : `X-Sample writes the notes by rule (not a neural model) and renders each instrument by itself on the CPU: ${String(seconds)} s with every instrument on its own track. The piece ends on whole bars, so its length can differ by a few seconds.${
+                      notComposable.length > 0
+                        ? ` Not available in this engine and left out: ${notComposable.join(", ")}.`
+                        : ""
+                    }`
+                : needsLyrics
+                  ? "Write or generate the lyrics to sing, or choose no vocals."
+                  : `Generates ${String(seconds)} s as one stereo recording on ${
+                      caps.default_backend === "vulkan" ? "the GPU" : "the CPU"
+                    }${usableReference ? ", following the reference recording" : ""}: the instruments cannot be edited separately. One generation is at most 8 minutes.`}
+              {project ? "" : " A new project is made to hold it."}
             </p>
           )}
           {note && (
@@ -440,8 +608,8 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               <p className="muted small">That project is not open right now.</p>
             ) : (
               <p className="muted small">
-                The new music is generated from this recording’s audio, at the fidelity set in the
-                brief.
+                AI Audio Generation makes the new music from this recording’s audio, at the fidelity
+                set in the brief.
               </p>
             )}
             <div className="row">
@@ -516,14 +684,20 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             client={client}
             project={project}
             generations={generations.data}
-            tasks={["music"]}
+            tasks={["composition", "music"]}
             onChanged={() => {
               generations.refresh();
               onChanged();
             }}
             onError={setError}
-            onAccepted={() => {
-              setNote("Added to the Editor on its own track.");
+            onAccepted={(take) => {
+              if (take.parts) {
+                // The piece is in the Editor as separate tracks: go there.
+                onChanged();
+                onNavigate("editor");
+              } else {
+                setNote("Added to the Editor on its own track.");
+              }
             }}
           />
         </section>

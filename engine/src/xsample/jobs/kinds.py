@@ -61,6 +61,9 @@ class ImportParams(_Params):
     device: str | None = None
     # A take accepted from `generate_audio`: what made it, where its clip goes and its name.
     generation: dict[str, Any] | None = None
+    # Further imports to run after this one, in order (the parts of a composition): each is
+    # the parameters of an `import_audio` job. The engine fills this in, never a client.
+    chain: list[dict[str, Any]] = Field(default_factory=list, max_length=32)
     place_at: int = Field(0, ge=0)
     track_name: str | None = Field(None, max_length=120)
     rebuild_source_id: str | None = None
@@ -156,6 +159,27 @@ class GenerateParams(_Params):
     bpm: int | None = Field(None, ge=30, le=300)
     keyscale: str | None = Field(None, max_length=20)
     timesignature: str | None = Field(None, pattern=r"^[2-9]$")
+
+
+class ComposeParams(_Params):
+    """One structured composition (ADR-0026): the score is written and rendered in the worker."""
+
+    project_dir: str
+    data_dir: str
+    run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    task: Literal["composition"] = "composition"
+    engine: Literal["composer"] = "composer"
+    backend: Literal["cpu"] = "cpu"
+    title: str = Field(min_length=1, max_length=120)
+    prompt: str = Field("", max_length=2000)
+    style: Literal["ballad", "pop", "jazz", "ambient"]
+    bpm: float = Field(ge=40.0, le=200.0)
+    tonic: int = Field(ge=0, le=11)
+    mode: Literal["minor", "major"]
+    duration_s: float = Field(ge=10.0, le=600.0)
+    instruments: list[str] = Field(min_length=1, max_length=9)
+    seed: int = Field(ge=0, le=2**31 - 1)
+    sample_rate: int = Field(ge=8000, le=192000)
 
 
 class LyricsParams(_Params):
@@ -386,6 +410,15 @@ KINDS: dict[str, JobKind] = {
         timeout_s=_generate_timeout,
         cancel_latency_s=lambda _: 3.0,
         memory_limit_bytes=GENERATION_RAM_LIMIT,
+    ),
+    "compose_music": JobKind(
+        ComposeParams,
+        lambda _: False,
+        # FluidSynth holds the 31 MiB SoundFont; the parts are levelled and mixed in blocks.
+        est_ram_bytes=lambda _: 600 * MiB,
+        public=False,
+        timeout_s=lambda p: 600.0 + 3.0 * float(getattr(p, "duration_s", 0.0)),
+        cancel_latency_s=lambda _: 3.0,
     ),
     "write_lyrics": JobKind(
         LyricsParams,

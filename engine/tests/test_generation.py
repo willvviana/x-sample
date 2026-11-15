@@ -353,6 +353,7 @@ def test_nothing_is_claimed_when_no_model_is_installed(
     caps = client.get("/api/generation/capabilities", headers=auth).json()
     by_id = {c["id"]: c for c in caps["capabilities"]}
     assert set(by_id) == {
+        "composition",
         "music",
         "instrument",
         "vocals",

@@ -7,6 +7,12 @@ composition, model weights and temporary inference files are never committed.
 
 ## State (2026-11-15)
 
+**Update, 2026-11-15 (later): the owner listened to v1 and approved how it sounds ("sounds
+professionally produced"). It is the production-quality reference for v0.3.0
+(`docs/V030.md`) and stays unchanged. The approval is of the sound only: the rights items
+below are still open and nothing has been published.** The text that follows is the state
+before the review.
+
 **AWAITING HUMAN LISTENING APPROVAL. Commercial publication blocked until the owner decides
 on the flagged rights items.** Nothing has been published.
 

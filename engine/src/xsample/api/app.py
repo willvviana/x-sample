@@ -78,6 +78,9 @@ class EngineState:
         try:
             if job.kind == "import_audio":
                 self.project.apply_import(job.result, job.params)
+                chain = job.params.get("chain") or []
+                if chain:  # the next part of a composition, in order
+                    self.jobs.submit("import_audio", {**chain[0], "chain": chain[1:]})
             elif job.kind == "export_audio":
                 self.project.apply_export(job.result, job.params)
             elif job.kind == "record_audio":
@@ -138,7 +141,7 @@ class EngineState:
                 self._promote_separation(job)
             else:
                 self._clean_failed_separation(job)
-        elif job.kind == "generate_audio":
+        elif job.kind in {"generate_audio", "compose_music"}:
             if job.state is not JobState.SUCCEEDED:
                 # A killed worker (timeout, crash, forced cancel) cannot clean up itself.
                 from xsample.generation import job as generation_job

@@ -79,7 +79,7 @@ test("Create keeps a brief in the browser and never offers generation it cannot 
   await expect(page.getByTestId("create-status")).toHaveText("Generation unavailable");
   await expect(page.getByTestId("create-generate")).toBeDisabled();
   await expect(page.getByTestId("create-why")).toContainText("no generative model installed");
-  await expect(page.getByTestId("create-capabilities").locator("li")).toHaveCount(6);
+  await expect(page.getByTestId("create-capabilities").locator("li")).toHaveCount(7);
 
   await page.getByTestId("create-description").fill("slow brushed drums");
   await page.reload();

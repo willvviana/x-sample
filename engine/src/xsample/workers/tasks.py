@@ -277,6 +277,12 @@ def generate_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     return generation_job.run_generation(params, lambda f, m: ctx.progress(f, m), ctx.cancelled)
 
 
+def compose_music(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
+    from xsample.generation import compose_job
+
+    return compose_job.run_composition(params, lambda f, m: ctx.progress(f, m), ctx.cancelled)
+
+
 def write_lyrics(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     from xsample.generation import job as generation_job
 
@@ -339,6 +345,7 @@ TASKS: dict[str, TaskFn] = {
     "analyze_audio": analyze_audio,
     "separate_audio": separate_audio,
     "generate_audio": generate_audio,
+    "compose_music": compose_music,
     "write_lyrics": write_lyrics,
     "test.steps": test_steps,
     "test.crash": test_crash,
