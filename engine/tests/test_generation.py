@@ -549,3 +549,32 @@ def test_the_fidelity_phrase_never_ends_up_in_the_prompt(text: str, prompt: str)
     result = intent.interpret(text)
     assert result.request is not None and result.request["prompt"] == prompt
     assert result.fidelity is not None
+
+
+def test_the_language_model_is_asked_again_when_its_text_fails_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good = "[Verse 1]\nRain on the window, thunder in the night\nYou held my hand and all was right"
+    outputs = ["7 7 7 7 7 7 7 7 7 7 7 7", "fi fi fi fi fi fi fi fi fi fi", good]
+    seeds: list[Any] = []
+
+    def fake_child(command: list[Any], **_: Any) -> None:
+        request = json.loads(Path(command[4]).read_text("utf-8"))
+        seeds.append((command[6], request.get("seed")))
+        (tmp_path / "lm0.json").write_text(json.dumps({"lyrics": outputs[len(seeds) - 1]}), "utf-8")
+
+    monkeypatch.setattr(acestep, "run_child", fake_child)
+    result, device, notes = acestep.run_lm(
+        runtime.Paths(tmp_path), tmp_path, {"caption": "x", "seed": 5}, "vulkan",
+        lambda *_: None, lambda: False, check_fields=("lyrics",),
+    )  # fmt: skip
+    assert result["lyrics"] == good and device == "cpu"
+    assert seeds == [("Vulkan0", 5), ("CPU", 5), ("CPU", 5 + 7919)]
+    assert len(notes) == 2 and "asked again" in notes[1]
+
+    seeds.clear()
+    outputs[:] = ["1 1 1 1 1 1 1 1 1 1 1 1"] * 4
+    with pytest.raises(acestep.ChildFailed, match="usable text"):
+        acestep.run_lm(runtime.Paths(tmp_path), tmp_path, {"caption": "x"}, "cpu",
+                       lambda *_: None, lambda: False, check_fields=("lyrics",))  # fmt: skip
+    assert len(seeds) == acestep.CPU_ATTEMPTS

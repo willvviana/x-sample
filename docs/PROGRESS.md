@@ -318,3 +318,18 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
 - Working-tree gate (2026-11-15): pytest 746, gpu 12, research 5, generation 4 (real
   inference), ruff, mypy, `npm run check`, e2e 224 passed in one run (the run before the
   close fix had the one failure above). No clean-clone run was made for this change set.
+
+## First release candidate: "Quiet Hours" v1 (2026-11-15)
+
+- Requirements and state: `docs/FIRST_RELEASE.md`. Package (outside Git):
+  `%USERPROFILE%\Documents\X-Sample\releases\first-single\`. Status: awaiting the owner's
+  listening approval; commercial publication blocked on two flagged rights items.
+- New in the repository: `audio/mastering.py` (EBU R 128 loudness and true peak through
+  FFmpeg, clipping, silence, stereo and spectral balance, click candidates, boundary checks,
+  a gain-plus-limiter master that lowers the target rather than limit more than allowed),
+  controller events in `generation/midi.py` (pedal, expression, pan, reverb send),
+  `tools/produce_release.py` (score to stems, project, export, master, copies, reports).
+- The composition's score and all audio stay in the release folder, not in Git.
+- Proof of concept (12 bars) first, then the full piece; one revision from measurements
+  (loudness range 13.6 to 10.9 LU). ACE-Step made one stereo comparison mix.
+- Not done: pan and effects in the Editor, a compose route or UI, listening.

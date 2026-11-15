@@ -97,6 +97,12 @@ Imported audio often starts or stops mid-phrase. X-Sample must detect this and o
 ### v1.0.0 — Release
 - All milestone acceptance tests green on the reference machine; known limitations documented; no network use without per-action approval.
 
+## First Production-Ready Music Release (sprint milestone, 2026-11-15)
+
+One complete, original, editable instrumental release candidate with a listening review
+package. Requirements, acceptance criteria and current state: `docs/FIRST_RELEASE.md`.
+State: v1 delivered locally, awaiting the owner's listening approval; not published.
+
 ## Schedule to v1.0.0 (proposed 2026-11-04 — awaiting approval)
 
 Release target **2027-01-31**; release-candidate freeze **2027-01-25**. Weeks run Monday–Sunday. Each week names its deliverable and its acceptance criteria; a week is done only when its tests pass on the reference machine. Commitment tiers are in `docs/V1_PLAN.md` §7: **core** items are what v1.0.0 promises; **experimental** items ship only if their spike and evaluation pass. Every model or dataset needs approval before download.

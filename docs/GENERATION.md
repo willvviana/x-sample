@@ -199,3 +199,10 @@ keyed by size and modification time) so that 8 GB are not hashed for every gener
 detects a replaced or damaged download, not a deliberate edit that also restores the
 timestamp or rewrites the stamp: someone who can write to the data folder is trusted.
 `tools/install_generation.py` always hashes the full files.
+
+## Language model reliability (2026-11-15, later)
+
+Repeating the lyrics test showed that the language model's CPU output also fails the text
+check about one time in three (2 of 6 runs), which failed the whole lyrics job. The model is
+now asked up to three times on CPU (with another seed when the request fixed one) and the
+take's notes say so. Lyrics stay **Partial**.

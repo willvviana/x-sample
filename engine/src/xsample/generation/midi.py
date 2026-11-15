@@ -24,6 +24,16 @@ class Note:
     channel: int = 0
 
 
+@dataclass(frozen=True)
+class Control:
+    """A controller change (sustain pedal 64, expression 11, pan 10, reverb send 91, ...)."""
+
+    time: float  # seconds
+    controller: int  # 0..127
+    value: int  # 0..127
+    channel: int = 0
+
+
 def _varlen(value: int) -> bytes:
     out = [value & 0x7F]
     value >>= 7
@@ -33,16 +43,29 @@ def _varlen(value: int) -> bytes:
     return bytes(reversed(out))
 
 
-def write_midi(path: Path, notes: list[Note], programs: dict[int, int]) -> None:
-    """Write `notes` with one program per channel (the drum channel needs none)."""
-    events: list[tuple[int, int, bytes]] = []  # (tick, order, data); note-offs sort first
+def write_midi(
+    path: Path,
+    notes: list[Note],
+    programs: dict[int, int],
+    controls: list[Control] | None = None,
+) -> None:
+    """Write `notes` with one program per channel (the drum channel needs none).
+
+    At one tick, note-offs come first, then controller changes, then note-ons, so a pedal or
+    expression change applies to the notes that start with it.
+    """
+    events: list[tuple[int, int, bytes]] = []  # (tick, order, data)
+    for c in controls or []:
+        tick = max(0, round(c.time * TICKS_PER_SECOND))
+        data = bytes([0xB0 | c.channel, c.controller & 0x7F, max(0, min(127, c.value))])
+        events.append((tick, 1, data))
     for n in notes:
         if not (0 <= n.pitch <= 127) or n.duration <= 0:
             continue
         on = max(0, round(n.start * TICKS_PER_SECOND))
         off = max(on + 1, round((n.start + n.duration) * TICKS_PER_SECOND))
         vel = max(1, min(127, n.velocity))
-        events.append((on, 1, bytes([0x90 | n.channel, n.pitch, vel])))
+        events.append((on, 2, bytes([0x90 | n.channel, n.pitch, vel])))
         events.append((off, 0, bytes([0x80 | n.channel, n.pitch, 0])))
     events.sort(key=lambda e: (e[0], e[1]))
 

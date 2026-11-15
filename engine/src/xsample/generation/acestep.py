@@ -25,6 +25,7 @@ from xsample.generation import runtime
 from xsample.generation.proc import ChildFailed, run_child
 
 Progress = Callable[[float, str], None]
+CPU_ATTEMPTS = 3
 
 _DIT_STEP = re.compile(r"\[DiT\] Step (\d+)/(\d+)")
 _LM_STEP = re.compile(r"\[LM-Phase(\d)\] Step (\d+)")
@@ -114,10 +115,17 @@ def run_lm(
             notes.append(f"The language model failed on the GPU ({exc}); it ran on CPU.")
         if result is not None:
             return result, "vulkan", notes
-    result = attempt("cpu")
-    if result is None:
-        raise ChildFailed("ace-lm.exe", 0, ["the language model did not produce usable text"])
-    return result, "cpu", notes
+    # About one CPU run in three also fails the text check (measured 2026-11-15, 2 of 6), so the
+    # model is asked again, with another seed when the request fixed one.
+    for retry in range(CPU_ATTEMPTS):
+        if retry:
+            if req.get("seed") is not None:
+                req["seed"] = int(req["seed"]) + 7919 * retry
+            notes.append("The language model's text failed its check; it was asked again.")
+        result = attempt("cpu")
+        if result is not None:
+            return result, "cpu", notes
+    raise ChildFailed("ace-lm.exe", 0, ["the language model did not produce usable text"])
 
 
 def run_synth(
