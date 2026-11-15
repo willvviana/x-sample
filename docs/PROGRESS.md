@@ -235,3 +235,52 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
   `separation.spec.ts:210`) is not known.
 - Still open: the three unexplained e2e failures; real recordings with reference stems;
   listening.
+
+## Hybrid studio milestone, phase 1: usable local interface (2026-11-14)
+
+- Five pages in one top bar: Create, Sample, Editor (the former Project tab), Library, System.
+  Dark theme in the style of the owner's ECOA project; no ECOA code or asset was copied and
+  ECOA was not modified. Details and the list of what is unavailable: `docs/STUDIO_UI.md`.
+- Editor fixes for problems found in the first real-recording test: Pause now pauses (Stop
+  returns to the start point), Loop, listening volume, "Export mix" for the whole timeline,
+  a Move tool (drag a clip along its track, 0.1 s snapping), keyboard shortcuts, a favicon.
+  Not fixed: fades, per-clip gain, limiter, undo merging, whole-preview download, polling rate.
+- Engine: `GET /api/project/sources/{id}/render` (a source by itself, for the Sample page);
+  the project list no longer shows a project twice when the recent list and the folder scan
+  spell its path differently (found by the new Library test).
+- Create collects a brief only. Generate is disabled and says why: no generative model is
+  installed. Nothing is generated or simulated. HTDemucs stays research-only and is not
+  reachable from any page.
+- Test changed on purpose: `separation-sync.spec.ts` "pausing returns the playhead to where
+  playback started" described the old behaviour; it now checks that Stop returns to the start
+  and Pause keeps the position.
+- Working-tree gate: pytest 687, gpu 12, research 5, ruff, mypy, `npm run check` passed.
+  e2e (220 tests) was run three times on this tree; each run had one failure, a different
+  test each time, none repeated:
+  1. `studio.spec.ts` Library test: a real defect (the editor was shown before the newly
+     opened project had arrived, so the analysis panel asked for the previous project's
+     source, 404). Fixed; the Library now waits for the opened project.
+  2. `separation-groups.spec.ts:307`: the engine's timing log shows one `manifest.write` of
+     **6,163 ms** inside `POST /project/placements` (normally under 1 ms); the project lock was
+     held 6.3 s and the test's 5 s wait ran out. This locates one stall for the first time: the
+     manifest file write itself, below the application. Why the write stalled is not known.
+  3. `separation-groups.spec.ts:683`: `page.goto` failed with `net::ERR_NO_BUFFER_SPACE` on
+     127.0.0.1. Sockets measured during a later run: about 300 in total, 150 to 230 of them
+     to the two test engines, most in TIME_WAIT, against 16,384 dynamic ports, so port
+     exhaustion is not shown. Cause not known; it resembles the earlier `ETIMEDOUT`.
+  No timeout was raised and no test was weakened. Evidence (logs, traces, timing logs) is in
+  `%LOCALAPPDATA%\X-Sample\evaluations\e2e-failures\`. These add to the three earlier
+  unexplained failures; loopback connects and file writes on this machine fail or stall about
+  once per full e2e run.
+- Clean offline clone of the staged change set (on `cd65090`): pytest 679 passed (12 skipped),
+  gpu 8 passed (4 skipped), ruff, mypy, `npm run check`, e2e **220 passed**, first run.
+- Real-recording run through the built studio UI (the 51 s MP3 of the first editing test,
+  dedicated engine, automated; nobody listened): import on the Sample page 4.4 s, waveform
+  drawn, the source rendered and played by the browser (9.8 MB preview), Library lists it;
+  in the Editor playback advanced 3.14 s in 3.06 s of wall time plus click latency, Pause
+  held 13.342 s and Play asked the engine for a preview from sample 640,422 (13.342 s); S
+  split at 25.502 s; the Move tool dragged the second clip to 35.700 s (on the 0.1 s grid);
+  "Export mix" wrote a 61.198 s 24-bit WAV (ffprobe), with the 2 clipped samples reported;
+  two Ctrl+Z restored one clip. No console error, no non-local request, original SHA-256
+  unchanged. Report, screenshots and the export are in
+  `%LOCALAPPDATA%\X-Sample\evaluations\2026-11-14-studio-ui`, not in Git.

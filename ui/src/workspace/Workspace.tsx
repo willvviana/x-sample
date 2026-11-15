@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
-import type { ChannelMode, EngineClient, Job, ProjectList } from "../api/client";
+import type { EngineClient, Job, ProjectList } from "../api/client";
+import { CreatePage } from "../pages/CreatePage";
+import { LibraryPage } from "../pages/LibraryPage";
+import { SamplePage } from "../pages/SamplePage";
+import type { StudioPage } from "../pages/pages";
 import { isActive } from "../jobs";
 import { usePolling } from "../usePolling";
 import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
+import { ImportPanel } from "./ImportPanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
 import { AssistantPanel } from "./AssistantPanel";
@@ -29,6 +34,9 @@ import { clamp, formatDuration } from "./time";
 interface Props {
   client: EngineClient;
   onUnauthorized: () => void;
+  /** Which studio page is shown. The editor is the default and what a project opens into. */
+  page?: StudioPage;
+  onNavigate?: (page: StudioPage) => void;
 }
 
 const SAMPLE_RATES = [44100, 48000, 88200, 96000, 32000, 22050];
@@ -49,7 +57,14 @@ const KIND_LABEL: Record<string, string> = {
   analyze_audio: "Analysis",
 };
 
-export function Workspace({ client, onUnauthorized }: Props) {
+const NOWHERE = (): void => undefined;
+
+export function Workspace({
+  client,
+  onUnauthorized,
+  page = "editor",
+  onNavigate = NOWHERE,
+}: Props) {
   const loadProject = useCallback(() => client.currentProject(), [client]);
   const loadJobs = useCallback(() => client.jobs(), [client]);
   const projectPoll = usePolling(loadProject, 800);
@@ -60,6 +75,15 @@ export function Workspace({ client, onUnauthorized }: Props) {
   const [clipId, setClipId] = useState<string>();
   const [grid, setGrid] = useState<BeatGrid>();
   const playbackStart = useRef(0);
+  // Where Pause left off, so Play continues from there even inside a selection. Anything that
+  // moves the playhead on purpose forgets it.
+  const resumeAt = useRef<number>(undefined);
+  // False while a sample (not the timeline mix) is being auditioned: pausing that only stops it.
+  const mixPlaying = useRef(false);
+  const [loop, setLoop] = useState(false);
+  // A project opened from the Library: the editor is shown once this page has that project,
+  // never with what is left of the one before.
+  const [openedId, setOpenedId] = useState<string>();
   // A preview covers at most PREVIEW_LIMIT_S. When a longer stretch was asked for, the window
   // that was played ends here, and the playhead moves there so Play continues with the next one.
   const windowEnd = useRef<number>(undefined);
@@ -111,6 +135,13 @@ export function Workspace({ client, onUnauthorized }: Props) {
       if (!clip) setSelection(undefined);
     }
   }, [project, clipId, selection]);
+
+  const arrivedId = projectPoll.data?.id;
+  useEffect(() => {
+    if (openedId === undefined || arrivedId !== openedId) return;
+    setOpenedId(undefined);
+    onNavigate("editor");
+  }, [openedId, arrivedId, onNavigate]);
 
   const report = useCallback((message: string) => {
     setError(message);
@@ -198,9 +229,33 @@ export function Workspace({ client, onUnauthorized }: Props) {
     [playback, cancelPreparing, mixer],
   );
 
+  const stopPlayback = useCallback(() => {
+    cancelPreparing();
+    playback.stop();
+    windowEnd.current = undefined;
+    resumeAt.current = undefined;
+  }, [cancelPreparing, playback]);
+
+  // Leaving the editor page silences it: the other pages have no transport to stop it with.
+  const leaving = page !== "editor";
+  useEffect(() => {
+    if (leaving) stopPlayback();
+    // Only the page change matters; the callback's identity changes on every playback tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leaving]);
+
   const togglePlay = useCallback(() => {
     if (playback.playing) {
+      // Pause: the playhead stays where the sound stopped and Play continues from there.
+      const at = mixPlaying.current
+        ? clamp(Math.round(playbackStart.current + (playback.elapsed ?? 0) * rate), 0, total)
+        : undefined;
       playback.stop();
+      windowEnd.current = undefined;
+      if (at !== undefined) {
+        resumeAt.current = at;
+        setPlayhead(at);
+      }
       return;
     }
     if (renderAbort.current) {
@@ -209,7 +264,14 @@ export function Workspace({ client, onUnauthorized }: Props) {
     }
     if (!project || total === 0 || unusable.length > 0) return;
     const limit = PREVIEW_LIMIT_S * rate;
-    let start = selection ? selection.start : playhead >= total ? 0 : playhead;
+    const resume = resumeAt.current;
+    resumeAt.current = undefined;
+    const inside =
+      selection !== undefined &&
+      resume !== undefined &&
+      resume > selection.start &&
+      resume < selection.end;
+    let start = selection ? (inside ? resume : selection.start) : playhead >= total ? 0 : playhead;
     let end = selection ? selection.end : total;
     const wanted = end;
     end = Math.min(end, start + limit);
@@ -224,7 +286,7 @@ export function Workspace({ client, onUnauthorized }: Props) {
       selection !== undefined,
     );
     setLimitNote(window.note);
-    windowEnd.current = window.continueAt;
+    windowEnd.current = loop ? undefined : window.continueAt;
     const controller = new AbortController();
     renderAbort.current = controller;
     setPreparing(true);
@@ -246,7 +308,8 @@ export function Workspace({ client, onUnauthorized }: Props) {
             `This mix is too loud: ${String(result.clippedSamples)} samples are clipped (peak ${result.peak.toFixed(2)}, full scale is 1.00). Lower a track's gain.`,
           );
         }
-        return playback.play(result.bytes);
+        mixPlaying.current = true;
+        return playback.play(result.bytes, { loop });
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
@@ -266,20 +329,25 @@ export function Workspace({ client, onUnauthorized }: Props) {
     unusable,
     cancelPreparing,
     mixer,
+    loop,
   ]);
 
   // The playhead follows the audible position while playing.
   const livePlayhead =
-    playback.playing && playback.elapsed !== null
+    playback.playing && playback.elapsed !== null && mixPlaying.current
       ? Math.round(playbackStart.current + playback.elapsed * rate)
       : playhead;
 
   const previewSample = (sampleId: string) => {
     windowEnd.current = undefined;
+    resumeAt.current = undefined;
     setLimitNote(undefined);
     client
       .renderSample(sampleId)
-      .then((bytes) => playback.play(bytes))
+      .then((bytes) => {
+        mixPlaying.current = false;
+        return playback.play(bytes);
+      })
       .catch((err: unknown) => {
         report(err instanceof Error ? err.message : String(err));
       });
@@ -287,6 +355,70 @@ export function Workspace({ client, onUnauthorized }: Props) {
 
   const audioJobs = jobs.filter((j) => AUDIO_KINDS.has(j.kind));
   const busy = audioJobs.some(isActive);
+
+  // Editor shortcuts. They never fire while typing, and Space, Delete, S and Home are left to
+  // whatever control has the focus (a button, a slider, the timeline's own key handling).
+  const onKey = useRef<(event: KeyboardEvent) => void>(undefined);
+  useEffect(() => {
+    onKey.current = (event) => {
+      if (!project || page !== "editor" || event.defaultPrevented || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const typing =
+        target !== null &&
+        (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (mod && key === "s") {
+        event.preventDefault();
+        void apply(() => client.saveProject());
+        return;
+      }
+      if (typing) return;
+      if (mod && key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        if (!project.undo.can_undo) return;
+        setSelection(undefined);
+        void apply(() => client.undo());
+        return;
+      }
+      if (mod && (key === "y" || (key === "z" && event.shiftKey))) {
+        event.preventDefault();
+        if (!project.undo.can_redo) return;
+        setSelection(undefined);
+        void apply(() => client.redo());
+        return;
+      }
+      const onControl =
+        target?.closest("button, a, summary, dialog, [role='slider'], [role='button']") != null;
+      if (mod || onControl) return;
+      if (event.key === " ") {
+        event.preventDefault();
+        togglePlay();
+      } else if (key === "delete" && activeClip) {
+        event.preventDefault();
+        void apply(() => client.deleteClip(activeClip.id));
+      } else if (key === "s" && activeClip) {
+        const inside =
+          playhead > activeClip.timeline_start &&
+          playhead < activeClip.timeline_start + activeClip.duration;
+        if (!inside) return;
+        event.preventDefault();
+        setSelection(undefined);
+        void apply(() => client.splitClip(activeClip.id, playhead, together));
+      } else if (key === "home") {
+        event.preventDefault();
+        stopPlayback();
+        setPlayhead(0);
+      }
+    };
+  });
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onKey.current?.(event);
+    window.addEventListener("keydown", listener);
+    return () => {
+      window.removeEventListener("keydown", listener);
+    };
+  }, []);
 
   // Until the first answer arrives we do not know whether a project is open. Showing the
   // chooser meanwhile offers actions on a state that is about to be replaced.
@@ -298,17 +430,60 @@ export function Workspace({ client, onUnauthorized }: Props) {
     );
   }
 
+  if (page === "create") return <CreatePage project={project} onNavigate={onNavigate} />;
+
+  if (page === "library") {
+    return (
+      <LibraryPage
+        client={client}
+        project={project}
+        busy={busy}
+        error={error}
+        onError={report}
+        onChanged={() => {
+          setError(undefined);
+          projectPoll.refresh();
+        }}
+        onNavigate={onNavigate}
+        onOpened={setOpenedId}
+      />
+    );
+  }
+
   if (!project) {
     return (
       <ProjectStart
         client={client}
         busy={busy}
         error={error}
+        hint={
+          page === "sample"
+            ? "Samples live inside a project. Create or open one to import or record audio."
+            : undefined
+        }
         onDone={() => {
           setError(undefined);
           projectPoll.refresh();
         }}
         onError={report}
+      />
+    );
+  }
+
+  if (page === "sample") {
+    return (
+      <SamplePage
+        client={client}
+        project={project}
+        jobs={jobs}
+        activity={<JobStrip jobs={audioJobs} client={client} />}
+        apply={apply}
+        error={error}
+        onError={report}
+        onDismiss={() => {
+          setError(undefined);
+        }}
+        onNavigate={onNavigate}
       />
     );
   }
@@ -430,12 +605,68 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 type="button"
                 className="secondary"
                 onClick={() => {
-                  cancelPreparing();
-                  playback.stop();
+                  stopPlayback();
                   setPlayhead(0);
                 }}
               >
                 To start
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={!playback.playing && !preparing}
+                onClick={stopPlayback}
+                title="Stop and go back to where playback started"
+                data-testid="stop"
+              >
+                Stop
+              </button>
+              <button
+                type="button"
+                className={loop ? "" : "secondary"}
+                aria-pressed={loop}
+                disabled={playback.playing || preparing}
+                onClick={() => {
+                  setLoop((on) => !on);
+                }}
+                title="Repeat the selection, or the whole preview when nothing is selected"
+                data-testid="loop"
+              >
+                Loop
+              </button>
+              <label className="check small volume">
+                Volume
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round(playback.volume * 100)}
+                  aria-label="Listening volume (does not change the project or exports)"
+                  onChange={(e) => {
+                    playback.setVolume(Number(e.target.value) / 100);
+                  }}
+                  data-testid="monitor-volume"
+                />
+              </label>
+              <button
+                type="button"
+                className="secondary"
+                disabled={total === 0 || busy}
+                onClick={() => {
+                  void apply(() =>
+                    client.exportAudio({
+                      kind: "selection",
+                      start: 0,
+                      end: total,
+                      name: `${project.name} mix`,
+                    }),
+                  );
+                }}
+                title="Export the whole timeline as 24-bit WAV. It appears under Samples, in Exports."
+                data-testid="export-mix"
+              >
+                Export mix
               </button>
             </div>
           </div>
@@ -487,7 +718,11 @@ export function Workspace({ client, onUnauthorized }: Props) {
                 onPlayhead={(s) => {
                   cancelPreparing();
                   if (playback.playing) playback.stop();
+                  resumeAt.current = undefined;
                   setPlayhead(s);
+                }}
+                onMoveClip={(id, at) => {
+                  void apply(() => client.moveClip(id, at, together));
                 }}
                 onSelect={setSelection}
                 onPickClip={setClipId}
@@ -695,63 +930,11 @@ function EditBar(props: {
         Remove clip
       </button>
       <p className="small muted full">
-        Drag on a clip to select a region. Trimming and slicing never change the original file.
+        Drag on a clip to select a region; with the Move tool, drag a clip along its track. Trimming
+        and slicing never change the original file. Shortcuts: Space play/pause, S split at the
+        playhead, Delete remove clip, Home to start, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save.
       </p>
     </div>
-  );
-}
-
-function ImportPanel({
-  client,
-  disabled,
-  apply,
-}: {
-  client: EngineClient;
-  disabled: boolean;
-  apply: (action: () => Promise<unknown>) => Promise<void>;
-}) {
-  const [mode, setMode] = useState<ChannelMode>("keep");
-  const input = useRef<HTMLInputElement>(null);
-  return (
-    <section className="panel" aria-labelledby="import-title" data-testid="import-panel">
-      <div className="panel-head">
-        <h2 id="import-title">Import audio</h2>
-      </div>
-      <p className="small muted">
-        WAV, MP3, FLAC, OGG and M4A. The original file is kept untouched inside the project; a
-        working copy is made at the project sample rate.
-      </p>
-      <label>
-        Channels
-        <select
-          value={mode}
-          onChange={(e) => {
-            setMode(e.target.value as ChannelMode);
-          }}
-        >
-          <option value="keep">Keep (mono stays mono, multichannel → stereo)</option>
-          <option value="mono">Convert to mono</option>
-          <option value="stereo">Convert to stereo</option>
-        </select>
-      </label>
-      <label>
-        Audio file
-        <input
-          ref={input}
-          type="file"
-          accept=".wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,audio/*"
-          disabled={disabled}
-          data-testid="import-input"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            void apply(() => client.importFile(file, mode)).finally(() => {
-              if (input.current) input.current.value = "";
-            });
-          }}
-        />
-      </label>
-    </section>
   );
 }
 
@@ -792,12 +975,14 @@ function ProjectStart({
   client,
   busy,
   error,
+  hint,
   onDone,
   onError,
 }: {
   client: EngineClient;
   busy: boolean;
   error: string | undefined;
+  hint?: string | undefined;
   onDone: () => void;
   onError: (message: string) => void;
 }) {
@@ -828,6 +1013,11 @@ function ProjectStart({
 
   return (
     <div className="workspace start" data-testid="project-start">
+      {hint && (
+        <p className="notice info full" data-testid="start-hint">
+          {hint}
+        </p>
+      )}
       <section className="panel" aria-labelledby="new-title">
         <h2 id="new-title">New project</h2>
         <form onSubmit={create} className="stack">

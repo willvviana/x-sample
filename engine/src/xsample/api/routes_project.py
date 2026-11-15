@@ -354,6 +354,15 @@ def build_router(state: EngineState) -> APIRouter:
         duration = svc.read(lambda _r, p: ops.sample_by_id(p, sample_id).duration)
         return wav_response(plan, 0, duration)
 
+    @api.get("/project/sources/{source_id}/render", tags=["audio"], response_class=Response)
+    def render_source(
+        source_id: str, start: int = Query(0, ge=0), end: int | None = Query(None, gt=0)
+    ) -> Response:
+        """A source on its own, for auditioning it before or without placing it."""
+        plan, frames = svc.source_plan(source_id)
+        stop = frames if end is None else min(end, frames)
+        return wav_response(plan, min(start, max(0, stop - 1)), stop)
+
     @api.post("/project/exports", response_model=schemas.JobOut, status_code=202, tags=["audio"])
     def create_export(req: schemas.ExportRequest) -> dict[str, Any]:
         root = svc.root()

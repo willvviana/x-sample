@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -259,6 +260,9 @@ class ProjectService:
         return self.read(
             lambda root, p: ops.sample_plan(p, root, sample_id, cached=True)
         )  # preview
+
+    def source_plan(self, source_id: str) -> tuple[RenderPlan, int]:
+        return self.read(lambda root, p: ops.source_plan(p, root, source_id, cached=True))
 
     def new_incoming_path(self, suffix: str) -> Path:
         root = self.root()
@@ -516,11 +520,16 @@ class ProjectService:
         return [e for e in data if isinstance(e, dict) and isinstance(e.get("path"), str)]
 
     def list_projects(self) -> dict[str, Any]:
+        # One entry per folder: the recent list and the folder scan can spell a path differently
+        # (relative or absolute, letter case), so they are compared resolved.
+        def key(path: Path) -> str:
+            return os.path.normcase(str(path.resolve()))
+
         found: dict[str, dict[str, Any]] = {}
         for entry in self._read_recent():
             path = Path(entry["path"])
             if (path / layout.MANIFEST).is_file() or (path / layout.BACKUP).is_file():
-                found[str(path)] = {
+                found[key(path)] = {
                     "name": entry.get("name") or path.name,
                     "path": str(path),
                     "last_opened": entry.get("opened_at"),
@@ -531,9 +540,9 @@ class ProjectService:
                 if (
                     child.is_dir()
                     and (child / layout.MANIFEST).is_file()
-                    and str(child) not in found
+                    and key(child) not in found
                 ):
-                    found[str(child)] = {
+                    found[key(child)] = {
                         "name": child.name,
                         "path": str(child),
                         "last_opened": None,

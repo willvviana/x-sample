@@ -570,6 +570,15 @@ def _segment(
     return Segment(str(path), source.media.channels, source_in, start, dur, gain)
 
 
+def source_plan(
+    p: Project, root: Path, source_id: str, cached: bool = False
+) -> tuple[RenderPlan, int]:
+    """One source by itself, as imported (no clips, gain or mute), and its length."""
+    frames = media_frames(p, source_id)
+    segment = _segment(root, p, source_id, 0, 0, frames, 1.0, cached)
+    return RenderPlan(p.sample_rate, (segment,)), frames
+
+
 def mix_plan(p: Project, root: Path, cached: bool = False) -> RenderPlan:
     """All audible clips: honours mute/solo and track gain.
 

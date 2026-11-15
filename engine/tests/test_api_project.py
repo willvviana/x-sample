@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -115,6 +116,17 @@ def test_import_edit_slice_export_reopen(
     assert pv.status_code == 200 and pv.content[:4] == b"RIFF"
 
     src = view["sources"][0]["id"]
+    # A source can be auditioned on its own, whole or in part, whatever the timeline holds.
+    whole = client.get(f"/api/project/sources/{src}/render", headers=auth)
+    assert whole.status_code == 200 and whole.content[:4] == b"RIFF"
+    frames = view["sources"][0]["media"]["frames"]
+    assert sf.info(io.BytesIO(whole.content)).frames == frames
+    part = client.get(
+        f"/api/project/sources/{src}/render", headers=auth, params={"start": 100, "end": 1100}
+    )
+    assert sf.info(io.BytesIO(part.content)).frames == 1000
+    missing = client.get("/api/project/sources/src_000000000000/render", headers=auth)
+    assert missing.status_code == 422 and "Source not found" in missing.text
     pk = client.get(
         f"/api/project/sources/{src}/peaks",
         headers=auth,
@@ -203,3 +215,22 @@ def test_devices_listing_job(client: TestClient, auth: dict[str, str]) -> None:
 def test_ffmpeg_available() -> None:
     result = subprocess.run(["ffmpeg", "-version"], capture_output=True, check=False)  # noqa: S607
     assert result.returncode == 0
+
+
+def test_a_project_is_listed_once_however_its_path_is_spelled(
+    client: TestClient, auth: dict[str, str], settings: Any
+) -> None:
+    import json
+
+    project = _project(client, auth)
+    # The recent list holds the folder in another spelling than the folder scan produces.
+    recent = settings.data_dir / "recent_projects.json"
+    entries = json.loads(recent.read_text("utf-8"))
+    assert len(entries) == 1
+    entries[0]["path"] = entries[0]["path"].upper()
+    recent.write_text(json.dumps(entries), "utf-8")
+
+    listed = client.get("/api/projects", headers=auth).json()["projects"]
+    assert [p["name"] for p in listed] == ["Demo"]
+    assert listed[0]["last_opened"] is not None
+    assert Path(listed[0]["path"]).samefile(project["path"])

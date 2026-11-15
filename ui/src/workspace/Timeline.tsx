@@ -23,6 +23,8 @@ interface Props {
   onSelect: (selection: Selection | undefined) => void;
   onPickClip: (clipId: string | undefined) => void;
   onTogglePlay: () => void;
+  /** Called when a clip was dragged to a new start (Move tool). Without it there is no Move tool. */
+  onMoveClip?: (clipId: string, timelineStart: number) => void;
   grid?: BeatGrid | undefined;
   /** Stem groups derived from the project, which of them are folded, and the engine's rights view. */
   groups?: readonly StemGroup[];
@@ -35,6 +37,9 @@ const NO_GROUPS: readonly StemGroup[] = [];
 const NONE: ReadonlySet<string> = new Set();
 const LANE_HEIGHT = 84;
 const LABEL_WIDTH = 100;
+/** Snapping rounds a dragged clip's start to this many seconds. */
+export const SNAP_SECONDS = 0.1;
+export type Tool = "select" | "move";
 
 export function Timeline({
   client,
@@ -46,6 +51,7 @@ export function Timeline({
   onSelect,
   onPickClip,
   onTogglePlay,
+  onMoveClip,
   grid,
   groups = NO_GROUPS,
   collapsed = NONE,
@@ -60,6 +66,8 @@ export function Timeline({
   // Zoom is samples per pixel; viewStart is the first visible sample.
   const [spp, setSpp] = useState<number>();
   const [viewStart, setViewStart] = useState(0);
+  const [tool, setTool] = useState<Tool>("select");
+  const [snap, setSnap] = useState(true);
 
   useLayoutEffect(() => {
     const el = frame.current;
@@ -163,6 +171,9 @@ export function Timeline({
           onSelect={onSelect}
           onPickClip={onPickClip}
           grid={grid}
+          tool={onMoveClip ? tool : "select"}
+          snapStep={snap ? Math.max(1, Math.round(SNAP_SECONDS * rate)) : 1}
+          onMoveClip={onMoveClip}
         />
       </div>
     );
@@ -200,6 +211,45 @@ export function Timeline({
         >
           Fit
         </button>
+        {onMoveClip && (
+          <span className="tool-switch" role="group" aria-label="Pointer tool">
+            <button
+              type="button"
+              className={tool === "select" ? "" : "secondary"}
+              aria-pressed={tool === "select"}
+              title="Click sets the playhead, drag on a clip selects a region"
+              onClick={() => {
+                setTool("select");
+              }}
+              data-testid="tool-select"
+            >
+              Select
+            </button>
+            <button
+              type="button"
+              className={tool === "move" ? "" : "secondary"}
+              aria-pressed={tool === "move"}
+              title="Drag a clip along its track. A clip cannot be dragged to another track yet."
+              onClick={() => {
+                setTool("move");
+              }}
+              data-testid="tool-move"
+            >
+              Move
+            </button>
+            <label className="check small">
+              <input
+                type="checkbox"
+                checked={snap}
+                onChange={(e) => {
+                  setSnap(e.target.checked);
+                }}
+                data-testid="snap"
+              />
+              Snap {SNAP_SECONDS} s
+            </label>
+          </span>
+        )}
         <span className="muted" data-testid="zoom-level">
           {scale === fitSpp ? "fit" : `${String(scale)} samples/px`}
         </span>
@@ -434,6 +484,10 @@ interface LaneProps {
   onSelect: (selection: Selection | undefined) => void;
   onPickClip: (clipId: string | undefined) => void;
   grid: BeatGrid | undefined;
+  tool: Tool;
+  /** Dragged clips land on a multiple of this many samples (1 = no snapping). */
+  snapStep: number;
+  onMoveClip: ((clipId: string, timelineStart: number) => void) | undefined;
 }
 
 function Lane({
@@ -453,9 +507,20 @@ function Lane({
   onSelect,
   onPickClip,
   grid,
+  tool,
+  snapStep,
+  onMoveClip,
 }: LaneProps) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ anchor: number; moved: boolean }>(undefined);
+  // A clip being dragged with the Move tool: shown at its new place until the pointer is
+  // released; only then is the engine asked to move it.
+  const [moving, setMoving] = useState<{ clipId: string; from: number; to: number }>();
+
+  const landing = (clip: Clip, anchor: number, sample: number) => {
+    const raw = Math.max(0, clip.timeline_start + (sample - anchor));
+    return Math.max(0, Math.round(raw / snapStep) * snapStep);
+  };
 
   const clipAt = (sample: number) =>
     clips.find((c) => sample >= c.timeline_start && sample < c.timeline_start + c.duration);
@@ -466,6 +531,18 @@ function Lane({
     const sample = toSample(event.clientX, left);
     drag.current = { anchor: sample, moved: false };
     ref.current?.setPointerCapture(event.pointerId);
+    if (tool === "move") {
+      // The Move tool keeps the playhead and the selected clip when empty lane is clicked.
+      const clip = clipAt(sample);
+      if (clip) {
+        onSelect(undefined);
+        onPickClip(clip.id);
+        setMoving({ clipId: clip.id, from: clip.timeline_start, to: clip.timeline_start });
+      } else {
+        onPlayhead(sample);
+      }
+      return;
+    }
     onPlayhead(sample);
     onSelect(undefined);
     onPickClip(clipAt(sample)?.id);
@@ -478,6 +555,16 @@ function Lane({
     const sample = toSample(event.clientX, left);
     if (!d.moved && Math.abs(sample - d.anchor) < 3 * scale) return;
     d.moved = true;
+    if (tool === "move") {
+      const held = clips.find((c) => c.id === moving?.clipId);
+      if (held)
+        setMoving({
+          clipId: held.id,
+          from: held.timeline_start,
+          to: landing(held, d.anchor, sample),
+        });
+      return;
+    }
     // A selection never leaves the clip it started in.
     const clip = clipAt(d.anchor);
     const low = clip ? clip.timeline_start : 0;
@@ -488,6 +575,11 @@ function Lane({
   };
 
   const onPointerUp = (event: React.PointerEvent) => {
+    const d = drag.current;
+    if (moving && d?.moved && event.type === "pointerup" && moving.to !== moving.from) {
+      onMoveClip?.(moving.clipId, moving.to);
+    }
+    setMoving(undefined);
     drag.current = undefined;
     if (ref.current?.hasPointerCapture(event.pointerId)) {
       ref.current.releasePointerCapture(event.pointerId);
@@ -496,7 +588,7 @@ function Lane({
 
   return (
     <div
-      className="lane"
+      className={tool === "move" ? "lane move-tool" : "lane"}
       ref={ref}
       style={{ height: LANE_HEIGHT }}
       onPointerDown={onPointerDown}
@@ -518,6 +610,7 @@ function Lane({
           scale={scale}
           width={width}
           selected={clip.id === selectedClipId}
+          shift={moving?.clipId === clip.id ? (moving.to - moving.from) / scale : 0}
         />
       ))}
       {grid && <GridLines clips={clips} grid={grid} start={start} scale={scale} width={width} />}
@@ -585,6 +678,8 @@ interface WaveProps {
   selected: boolean;
   /** A small overlay in a folded group header instead of a lane clip. */
   compact?: boolean;
+  /** Pixels the clip is drawn away from its place while it is being dragged. */
+  shift?: number;
 }
 
 /** The stems of a group that the engine reports as unusable, once per source. */
@@ -618,6 +713,7 @@ function ClipWave({
   width,
   selected,
   compact = false,
+  shift = 0,
 }: WaveProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const unusable = health !== undefined && health.state !== "ok";
@@ -681,8 +777,8 @@ function ClipWave({
   const name = project.sources.find((s) => s.id === clip.source_id)?.original_name ?? "audio";
   return (
     <div
-      className={`clip${selected ? " selected" : ""}${compact ? " overview" : ""}${detail ? " problem" : ""}`}
-      style={{ left: x0, width: Math.max(1, x1 - x0) }}
+      className={`clip${selected ? " selected" : ""}${compact ? " overview" : ""}${detail ? " problem" : ""}${shift !== 0 ? " dragging" : ""}`}
+      style={{ left: x0 + shift, width: Math.max(1, x1 - x0) }}
       data-testid={compact ? "overview-clip" : "clip"}
       data-clip-id={clip.id}
       data-health={state}

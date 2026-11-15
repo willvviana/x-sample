@@ -247,13 +247,32 @@ test("moving the playhead while the preview is prepared cancels it", async ({ pa
   await expect(page.getByTestId("play")).toHaveAttribute("aria-pressed", "false");
 });
 
-test("pausing returns the playhead to where playback started", async ({ page }) => {
+// Changed with the studio milestone: Pause used to be a stop. Now Stop is what returns to the
+// start point, and Pause keeps the position.
+test("stopping returns the playhead to where playback started; pausing keeps the position", async ({
+  page,
+}) => {
   await withStems(page);
   await clickLane(page, 0.25);
+  const seconds = async () => {
+    const [m, s] = ((await page.getByTestId("playhead-time").textContent()) ?? "").split(":");
+    return Number(m) * 60 + Number(s);
+  };
   const before = await page.getByTestId("playhead-time").textContent();
+  const start = await seconds();
   await page.getByTestId("play").click();
   await expect(page.getByTestId("play")).toHaveAttribute("aria-pressed", "true");
-  await page.getByTestId("play").click();
+  await page.getByTestId("stop").click();
   await expect(page.getByTestId("play")).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByTestId("playhead-time")).toHaveText(before ?? "");
+
+  await page.getByTestId("play").click();
+  await expect(page.getByTestId("play")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(seconds).toBeGreaterThan(start);
+  await page.getByTestId("play").click();
+  await expect(page.getByTestId("play")).toHaveAttribute("aria-pressed", "false");
+  const paused = await seconds();
+  expect(paused).toBeGreaterThan(start);
+  await page.waitForTimeout(300);
+  expect(await seconds()).toBe(paused);
 });

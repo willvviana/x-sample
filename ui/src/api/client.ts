@@ -121,6 +121,9 @@ export class EngineClient {
   openProject(path: string): Promise<ProjectView> {
     return this.post("/api/projects/open", { path });
   }
+  renameProject(name: string): Promise<ProjectView> {
+    return this.patch("/api/project", { name });
+  }
   closeProject(): Promise<void> {
     return this.post("/api/project/close");
   }
@@ -274,6 +277,19 @@ export class EngineClient {
   }
   async renderSample(id: string): Promise<ArrayBuffer> {
     return (await this.raw(`/api/project/samples/${encodeURIComponent(id)}/render`)).arrayBuffer();
+  }
+  /** One source by itself, as imported: for auditioning it without placing it. */
+  async renderSource(
+    id: string,
+    start: number,
+    end: number,
+    signal?: AbortSignal,
+  ): Promise<ArrayBuffer> {
+    const q = new URLSearchParams({ start: String(start), end: String(end) });
+    const init: RequestInit = signal ? { signal } : {};
+    return (
+      await this.raw(`/api/project/sources/${encodeURIComponent(id)}/render?${q.toString()}`, init)
+    ).arrayBuffer();
   }
   exportAudio(body: {
     kind: "sample" | "selection";
