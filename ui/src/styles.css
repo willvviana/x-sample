@@ -1336,3 +1336,53 @@ select {
 .volume input[type="range"] {
   width: 90px;
 }
+
+/* --- AI studio and takes (generation) --------------------------------------------------- */
+.ai-studio .ask input {
+  flex: 1;
+  min-width: 0;
+}
+.ai-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 12px;
+}
+@media (max-width: 1000px) {
+  .ai-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.tabs.sub {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.take-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.take {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+}
+.take-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.take details p {
+  margin: 6px 0;
+}
+.ai-studio input[type="range"],
+.page-create input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}

@@ -21,6 +21,7 @@ from xsample import __version__, timing
 from xsample.api import schemas
 from xsample.api.routes_analysis import build_analysis_router
 from xsample.api.routes_assistant import build_assistant_router
+from xsample.api.routes_generation import build_generation_router
 from xsample.api.routes_project import build_router
 from xsample.api.routes_separation import build_separation_router
 from xsample.api.security import make_guard, make_token_dependency
@@ -137,6 +138,13 @@ class EngineState:
                 self._promote_separation(job)
             else:
                 self._clean_failed_separation(job)
+        elif job.kind == "generate_audio":
+            if job.state is not JobState.SUCCEEDED:
+                # A killed worker (timeout, crash, forced cancel) cannot clean up itself.
+                from xsample.generation import job as generation_job
+
+                with contextlib.suppress(OSError, ValueError, KeyError):
+                    generation_job.cleanup(Path(job.params["project_dir"]), job.params["run_id"])
         elif job.kind in {"import_audio", "export_audio", "record_audio"}:
             self._apply_project_job(job)
         elif (
@@ -438,6 +446,7 @@ def create_app(settings: EngineSettings) -> FastAPI:
     api.include_router(build_analysis_router(state))
     api.include_router(build_separation_router(state))
     api.include_router(build_assistant_router(state))
+    api.include_router(build_generation_router(state))
     app.include_router(api)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST"], include_in_schema=False)

@@ -1,6 +1,7 @@
-# Studio UI (hybrid studio milestone, phase 1)
+# Studio UI (hybrid studio milestone)
 
-State on 2026-11-14. The interface has five pages in one top bar. The look (near-black surfaces,
+State on 2026-11-15 (generation added; details and measurements in `docs/GENERATION.md`).
+Phase 1 state of 2026-11-14 otherwise. The interface has five pages in one top bar. The look (near-black surfaces,
 hairline borders, one violet accent, stroke icons in a horizontal navigation) follows the
 owner's ECOA project. No ECOA code, stylesheet, icon or other asset was copied: the styles and
 icons are X-Sample's own (`ui/src/styles.css`, `ui/src/components/Dashboard.tsx`), and ECOA was
@@ -13,9 +14,9 @@ Launch: `powershell -ExecutionPolicy Bypass -File scripts\start.ps1` (engine and
 
 | Page | What it does today |
 |---|---|
-| **Create** | A brief for new music (description, genre, mood, tempo, key, length, instruments, vocals, lyrics) and a reference chosen on the Sample page. The brief is kept in the browser only. **Generate is off**: no generative model is installed and no online service is called. Nothing is generated or simulated. |
+| **Create** | A brief for new music (description, genre, mood, tempo, key, length, instruments, vocals, lyrics) and a reference chosen on the Sample page. **Generate** makes the music on this computer with ACE-Step 1.5 when it is installed (a project is created if none is open); lyrics can be written by the model; with a reference, fidelity sets how closely it is followed. Takes are listened to and added to the Editor from here. Without the model the page says "Generation unavailable" and why. |
 | **Sample** | Import a file or record into the open project, see each source's format, length, peak and waveform, listen to a source by itself (first 120 s), add it to the end of the timeline on a new track, or mark it as the Create reference. |
-| **Editor** | The multitrack timeline (the former Project tab): play, pause, stop, loop, listening volume, undo/redo, split, trim, slice, move, per-track gain/mute/solo, analysis, typed commands, export. |
+| **Editor** | The **AI studio** (ask box, fidelity, Instrument / Vocals and lyrics / Transform, takes with listen, compare with the original, add to the Editor, regenerate, discard) and the multitrack timeline (the former Project tab): play, pause, stop, loop, listening volume, undo/redo, split, trim, slice, move, per-track gain/mute/solo, analysis, typed commands, export. |
 | **Library** | Projects on this machine (search, sort, open), and for the open project its name (rename), recordings and imports, samples and exports (download). |
 | **System** | Engine, backends, probes and jobs, unchanged. |
 
@@ -48,8 +49,9 @@ as a preview WAV (same 120 s limit and headers as the mix preview).
 
 ## Not implemented (shown as unavailable or absent, never simulated)
 
-- All generation: music from a description, instruments, vocals, lyrics, genre change,
-  following a reference. No model is installed for any of them.
+- Replacing a vocal inside a recording (needs stem separation), continuing or repainting
+  part of a recording, a conversational language model (the ask box is a fixed parser and
+  says so).
 - Stem separation for normal editing: no model with cleared rights. HTDemucs stays
   research-only (`docs/SEPARATION_EVAL_PROTOCOL.md`) and does not appear in these pages.
 - Dragging a clip to another track, duplicating a clip, reordering tracks.

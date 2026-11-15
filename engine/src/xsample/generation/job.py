@@ -1,0 +1,489 @@
+"""The `generate_audio` job: one generation, from request to a measured take on disk.
+
+A take is `generated/<run_id>/take.wav` (project sample rate, 24-bit) with `take.json`
+describing exactly what made it. Takes are not part of the project until the user accepts
+one; an accepted take is imported like any other audio and then edited like any other clip.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import shutil
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from xsample.audio.errors import AudioError, Cancelled
+from xsample.generation import acestep, arranger, midi, post, runtime
+from xsample.generation.proc import ChildCancelled, ChildFailed, run_child
+from xsample.project import layout
+
+GENERATED = "generated"
+TAKE_AUDIO = "take.wav"
+TAKE_META = "take.json"
+MODEL_RATE = 48000
+MAX_ACESTEP_SECONDS = 480.0  # acestep.cpp caps a request at 600 s of latents
+
+Progress = Callable[[float, str], None]
+
+# What ACE-Step calls each instrument's stem, and words that describe it in the caption.
+ACE_TRACKS: dict[str, tuple[str, str]] = {
+    "piano": ("keyboard", "expressive acoustic piano accompaniment"),
+    "violin": ("strings", "solo violin melody, lyrical and expressive"),
+    "cello": ("strings", "solo cello line, warm and legato"),
+    "flute": ("woodwinds", "solo flute melody"),
+    "strings": ("strings", "soft orchestral string section"),
+    "bass": ("bass", "bass line following the harmony"),
+    "guitar": ("guitar", "acoustic guitar accompaniment"),
+    "synth": ("synth", "warm synthesizer pad"),
+    "drums": ("drums", "drum kit groove following the tempo"),
+}
+
+
+def take_dir(project_dir: Path, run_id: str) -> Path:
+    # Callers remove this folder; an id like ".." must never name the project itself.
+    if len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
+        raise ValueError("invalid generation run id")
+    return layout.resolve_inside(project_dir, f"{GENERATED}/{run_id}")
+
+
+def cleanup(project_dir: Path, run_id: str) -> None:
+    """Remove a run that did not finish (its folder has no take.json)."""
+    folder = take_dir(project_dir, run_id)
+    if folder.is_dir() and not (folder / TAKE_META).is_file():
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def cover_settings(fidelity: float) -> dict[str, Any]:
+    """How fidelity (0.1..1.0) drives ACE-Step's audio-conditioned generation.
+
+    ACE-Step conditions on the source for the first `audio_cover_strength` fraction of its
+    denoising steps and is free afterwards. Measured on a real recording (docs/GENERATION.md):
+    the similarity of the result to the source falls steadily as the strength falls. From 75%
+    fidelity up, the source latents are used directly (`cover-nofsq`), which keeps the
+    performance itself; below, the source goes through the model's code bottleneck (`cover`),
+    which keeps structure and harmony but lets timbre and arrangement change.
+    """
+    f = max(0.1, min(1.0, fidelity))
+    if f >= 0.75:
+        # 0.75 -> 0.55 ... 1.0 -> 0.80 of the steps on the unquantised source
+        return {"task_type": "cover-nofsq", "audio_cover_strength": round(0.55 + (f - 0.75), 3)}
+    # 0.10 -> 0.20 ... 0.74 -> 1.0 of the steps on the re-encoded source
+    strength = min(1.0, 0.2 + (f - 0.1) * 0.8 / 0.64)
+    return {"task_type": "cover", "audio_cover_strength": round(strength, 3)}
+
+
+def stem_level_db(fidelity: float) -> float:
+    """Level of an added stem relative to the recording's RMS: quieter at high fidelity."""
+    return -(3.0 + 9.0 * max(0.1, min(1.0, fidelity)))
+
+
+def _density_words(fidelity: float) -> str:
+    level = arranger.density_level(fidelity)
+    return ("sparse, minimal, supportive", "flowing, melodic", "rich, busy, prominent")[level]
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def run_generation(
+    params: dict[str, Any], progress: Progress, cancelled: Callable[[], bool]
+) -> dict[str, Any]:
+    try:
+        return _run(params, progress, cancelled)
+    except ChildCancelled as exc:
+        with contextlib.suppress(OSError, ValueError):
+            cleanup(Path(params["project_dir"]), params["run_id"])
+        raise Cancelled from exc
+    except (ChildFailed, runtime.RuntimeMissing, arranger.ArrangerError) as exc:
+        with contextlib.suppress(OSError, ValueError):
+            cleanup(Path(params["project_dir"]), params["run_id"])
+        raise AudioError(str(exc)) from exc
+    except BaseException:
+        with contextlib.suppress(OSError, ValueError):
+            cleanup(Path(params["project_dir"]), params["run_id"])
+        raise
+
+
+def _run(
+    params: dict[str, Any], progress: Progress, cancelled: Callable[[], bool]
+) -> dict[str, Any]:
+    started = time.monotonic()
+    project = Path(params["project_dir"])
+    paths = runtime.Paths(Path(params["data_dir"]))
+    task, engine = params["task"], params["engine"]
+    fidelity = float(params.get("fidelity", 0.8))
+    rate = int(params["sample_rate"])
+    device = params.get("backend", "vulkan")
+    folder = take_dir(project, params["run_id"])
+    work = folder / "work"
+    work.mkdir(parents=True, exist_ok=True)
+
+    def check() -> None:
+        if cancelled():
+            raise ChildCancelled
+
+    source = (
+        layout.resolve_inside(project, params["media_path"]) if params.get("media_path") else None
+    )
+    reference = (
+        layout.resolve_inside(project, params["reference_media_path"])
+        if params.get("reference_media_path")
+        else None
+    )
+    source_frames = int(params["source_frames"]) if params.get("source_frames") else None
+    notes: list[str] = []
+    meta: dict[str, Any] = {
+        "id": params["run_id"],
+        "task": task,
+        "engine": engine,
+        "prompt": params.get("prompt", ""),
+        "lyrics": params.get("lyrics", ""),
+        "instrument": params.get("instrument"),
+        "vocal_kind": params.get("vocal_kind"),
+        "fidelity": fidelity,
+        "seed": int(params["seed"]),
+        "source_id": params.get("source_id"),
+        "reference_source_id": params.get("reference_source_id"),
+        "title": params.get("title") or task,
+        "created_at": _now(),
+    }
+    target_frames: int | None = None
+    target_rms: float | None = None
+    target_peak: float | None = 0.89
+    compare_with: Path | None = None
+    timing_key: str
+
+    if engine == "arranger":
+        if source is None or source_frames is None:
+            raise AudioError("The arranger needs a recording to follow")
+        context = json.loads(
+            layout.resolve_inside(project, params["context_path"]).read_text("utf-8")
+        )
+        progress(0.1, "Writing the part from the analysis")
+        part = arranger.arrange(context, params["instrument"], fidelity, int(params["seed"]))
+        midi_path = folder / "part.mid"
+        midi.write_midi(midi_path, part.notes, part.programs)
+        runtime.verify_file(paths.soundfont, runtime.SOUNDFONT_PINNED, check)
+        progress(0.3, "Rendering the instrument")
+        raw = work / "raw.wav"
+        run_child(
+            [
+                paths.fluidsynth,
+                "-n",
+                "-i",
+                "-q",
+                "-F",
+                raw,
+                "-T",
+                "wav",
+                "-O",
+                "float",
+                "-r",
+                str(rate),
+                "-g",
+                "0.6",
+                paths.soundfont,
+                midi_path,
+            ],
+            cwd=work,
+            cancelled=cancelled,
+        )
+        meta["model"] = {
+            "name": "X-Sample arranger + FluidSynth",
+            "kind": "rule-based arrangement from the analysis, rendered with a SoundFont "
+            "(not a neural model)",
+            "fluidsynth": runtime.FLUIDSYNTH_VERSION,
+            "soundfont": runtime.SOUNDFONT,
+            "license": f"FluidSynth LGPL-2.1; {runtime.SOUNDFONT_LICENSE}",
+        }
+        meta["arrangement"] = part.info
+        meta["fidelity_mapping"] = (
+            f"density '{part.info['density']}' (sparse at 85-100%, moving at 50-84%, busy below) "
+            f"and a level {stem_level_db(fidelity):.1f} dB relative to the recording"
+        )
+        notes += part.info["notes"]
+        target_frames = source_frames
+        target_rms = float(params["source_rms"]) * 10 ** (stem_level_db(fidelity) / 20)
+        device = "cpu"
+        timing_key = "arranger:cpu"
+    else:
+        raw, device, timing_key = _run_acestep(
+            params,
+            paths,
+            work,
+            source,
+            reference,
+            fidelity,
+            device,
+            meta,
+            notes,
+            progress,
+            cancelled,
+            check,
+        )
+        if task in ("instrument", "vocals"):
+            assert source_frames is not None
+            target_frames = source_frames
+            target_rms = float(params["source_rms"]) * 10 ** (stem_level_db(fidelity) / 20)
+        elif task == "transform":
+            target_frames = source_frames
+            compare_with = source
+        elif reference is not None:
+            compare_with = reference
+
+    check()
+    progress(0.9, "Measuring the result")
+    resampled = raw
+    if post.measure(raw)["sample_rate"] != rate:
+        resampled = work / "resampled.wav"
+        post.ffmpeg_convert(raw, resampled, rate, "pcm_f32le", cancelled)
+    requested = float(params.get("duration_s") or 0.0)
+    fade = 0.03
+    if target_frames is None and requested > 0:
+        have = post.measure(resampled)["frames"]
+        if have > int((requested + 0.5) * rate):
+            target_frames, fade = int(requested * rate), 1.5
+            notes.append(
+                f"The model wrote {have / rate:.1f} s; it was cut to the requested "
+                f"{requested:.0f} s with a fade."
+            )
+    out = folder / TAKE_AUDIO
+    measurements = post.finish_take(
+        resampled,
+        out,
+        target_frames=target_frames,
+        target_rms=target_rms,
+        target_peak=None if target_rms is not None else target_peak,
+        fade_out_s=fade,
+    )
+    if measurements["silent_fraction"] > 0.9:
+        raise AudioError("The model produced (almost) only silence; nothing was added")
+    if compare_with is not None:
+        meta["similarity_to_source"] = post.similarity(compare_with, out)
+    wall = time.monotonic() - started
+    runtime.record_timing(paths, timing_key, measurements["duration_s"], wall)
+    meta.update(
+        {
+            "device": device,
+            "notes": notes,
+            "measurements": measurements,
+            "timings": {"wall_s": round(wall, 1), "audio_s": measurements["duration_s"]},
+            "file": TAKE_AUDIO,
+        }
+    )
+    shutil.rmtree(work, ignore_errors=True)
+    (folder / TAKE_META).write_text(json.dumps(meta, indent=1), "utf-8")
+    progress(1.0, "Done")
+    return {"run_id": params["run_id"], "take": meta}
+
+
+def _run_acestep(
+    params: dict[str, Any],
+    paths: runtime.Paths,
+    work: Path,
+    source: Path | None,
+    reference: Path | None,
+    fidelity: float,
+    device: str,
+    meta: dict[str, Any],
+    notes: list[str],
+    progress: Progress,
+    cancelled: Callable[[], bool],
+    check: Callable[[], None],
+) -> tuple[Path, str, str]:
+    task = params["task"]
+    prompt = str(params.get("prompt", "")).strip()
+    lyrics = str(params.get("lyrics", "")).strip()
+    request: dict[str, Any] = {"seed": int(params["seed"])}
+    for key in ("bpm", "keyscale", "timesignature"):
+        if params.get(key):
+            request[key] = params[key]
+    src_audio: Path | None = None
+    ref_audio: Path | None = None
+    use_lm = False
+    dit = runtime.DIT_TURBO
+
+    def prepare(path: Path, name: str, max_seconds: float | None = None) -> Path:
+        dst = work / name
+        post.ffmpeg_convert(path, dst, MODEL_RATE, "pcm_s16le", cancelled, max_seconds)
+        return dst
+
+    if task == "music":
+        vocal = bool(lyrics)
+        request.update(
+            {
+                "caption": prompt if vocal else f"{prompt}, instrumental",
+                "lyrics": lyrics or "[Instrumental]",
+                "duration": float(params["duration_s"]),
+            }
+        )
+        if vocal:
+            request["vocal_language"] = params.get("vocal_language") or "en"
+        if reference is not None:
+            request.update(cover_settings(fidelity))
+            src_audio = prepare(reference, "reference.wav", float(params["duration_s"]))
+            if request["task_type"] == "cover-nofsq":
+                ref_audio = src_audio
+            meta["fidelity_mapping"] = (
+                f"reference conditioning: {request['task_type']} with "
+                f"audio_cover_strength {request['audio_cover_strength']} (the fraction of "
+                "denoising steps that follow the reference)"
+            )
+        else:
+            request["task_type"] = "text2music"
+            use_lm = True
+            meta["fidelity_mapping"] = "not used: there is no recording to preserve"
+    elif task == "transform":
+        assert source is not None
+        request.update(cover_settings(fidelity))
+        request.update({"caption": prompt, "lyrics": lyrics or "[Instrumental]"})
+        if lyrics:
+            request["vocal_language"] = params.get("vocal_language") or "en"
+        src_audio = prepare(source, "source.wav")
+        if request["task_type"] == "cover-nofsq":
+            ref_audio = src_audio
+        meta["fidelity_mapping"] = (
+            f"{request['task_type']} with audio_cover_strength "
+            f"{request['audio_cover_strength']} (the fraction of denoising steps that follow "
+            "the original)"
+        )
+    else:  # instrument or vocals: a new stem written over the recording (lego)
+        assert source is not None
+        dit = runtime.DIT_BASE
+        words = _density_words(fidelity)
+        if task == "instrument":
+            track, description = ACE_TRACKS[params["instrument"]]
+            caption = f"{description}, {words}" + (f", {prompt}" if prompt else "")
+            request["lyrics"] = "[Instrumental]"
+        else:
+            backing = params.get("vocal_kind") == "backing"
+            track = "backing_vocals" if backing else "vocals"
+            base = (
+                "soft background vocal harmonies, layered, airy"
+                if backing
+                else "expressive lead singing voice, clear and in tune"
+            )
+            caption = base + (f", {prompt}" if prompt else "")
+            request["lyrics"] = lyrics
+            request["vocal_language"] = params.get("vocal_language") or "en"
+        request.update({"task_type": "lego", "track": track, "caption": caption})
+        src_audio = prepare(source, "source.wav")
+        meta["fidelity_mapping"] = (
+            "ACE-Step's stem generation has no preservation parameter (the recording itself "
+            f"is never altered). Fidelity sets the wording of the request ('{words}') and the "
+            f"stem's level, {stem_level_db(fidelity):.1f} dB relative to the recording."
+        )
+    request["synth_model"] = dit
+
+    names = [runtime.TEXT_ENCODER, runtime.VAE, dit] + ([runtime.LM] if use_lm else [])
+    progress(0.01, "Verifying model files")
+    acestep.verify_models(paths, names, check)
+
+    lm_device: str | None = None
+    if use_lm:
+        lm_request = {**request, "use_cot_caption": False, "lm_mode": "generate"}
+        try:
+            planned, lm_device, lm_notes = acestep.run_lm(
+                paths,
+                work,
+                lm_request,
+                device,
+                lambda f, m: progress(0.02 + 0.13 * f, m),
+                cancelled,
+            )
+            notes += lm_notes
+            codes = str(planned.get("audio_codes", ""))
+            want = float(params["duration_s"]) * 5.0  # the LM writes 5 codes per second
+            have = len([c for c in codes.split(",") if c.strip()])
+            if codes and abs(have - want) <= max(10.0, 0.15 * want):
+                request["audio_codes"] = codes
+            elif codes:
+                notes.append(
+                    f"The language model planned {have / 5:.0f} s instead of the requested "
+                    f"{want / 5:.0f} s; its plan was not used."
+                )
+        except ChildFailed as exc:
+            notes.append(f"The language model step failed ({exc}); audio was generated without it.")
+
+    wav, used, synth_notes = acestep.run_synth(
+        paths,
+        work,
+        request,
+        device,
+        lambda f, m: progress(0.15 + 0.73 * f, m),
+        cancelled,
+        src_audio=src_audio,
+        ref_audio=ref_audio,
+    )
+    notes += synth_notes
+    meta["model"] = {
+        "name": "ACE-Step 1.5",
+        "kind": "generative audio model (diffusion transformer)",
+        "dit": dit,
+        "language_model": runtime.LM if "audio_codes" in request else None,
+        "language_model_device": lm_device,
+        "runtime": f"acestep.cpp {runtime.ACESTEP_COMMIT[:7]}",
+        "license": runtime.ACESTEP_LICENSE,
+    }
+    meta["request"] = {k: v for k, v in request.items() if k != "audio_codes"}
+    variant = "turbo" if dit == runtime.DIT_TURBO else "base"
+    return wav, used, f"{variant}:{used}"
+
+
+def write_lyrics(
+    params: dict[str, Any], progress: Progress, cancelled: Callable[[], bool]
+) -> dict[str, Any]:
+    """Lyrics (with section tags) from a description, written by ACE-Step's language model."""
+    paths = runtime.Paths(Path(params["data_dir"]))
+    work = Path(params["work_dir"])
+    work.mkdir(parents=True, exist_ok=True)
+
+    def check() -> None:
+        if cancelled():
+            raise ChildCancelled
+
+    try:
+        progress(0.01, "Verifying model files")
+        acestep.verify_models(paths, [runtime.LM], check)
+        request = {
+            "caption": params["prompt"],
+            "lm_mode": "inspire",
+            "vocal_language": params.get("vocal_language") or "en",
+        }
+        if params.get("seed") is not None:
+            request["seed"] = int(params["seed"])
+        started = time.monotonic()
+        result, device, notes = acestep.run_lm(
+            paths,
+            work,
+            request,
+            params.get("backend", "vulkan"),
+            lambda f, m: progress(0.05 + 0.9 * f, m),
+            cancelled,
+            check_fields=("lyrics",),
+        )
+        runtime.record_timing(paths, f"lm:{device}", 60.0, time.monotonic() - started)
+    except ChildCancelled as exc:
+        raise Cancelled from exc
+    except (ChildFailed, runtime.RuntimeMissing) as exc:
+        raise AudioError(str(exc)) from exc
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return {
+        "lyrics": str(result.get("lyrics", "")).strip(),
+        "description": str(result.get("caption", "")).strip(),
+        "bpm": result.get("bpm"),
+        "keyscale": result.get("keyscale"),
+        "device": device,
+        "notes": notes,
+        "model": {
+            "name": "ACE-Step 1.5 language model",
+            "file": runtime.LM,
+            "license": runtime.ACESTEP_LICENSE,
+        },
+    }

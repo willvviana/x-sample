@@ -10,6 +10,11 @@ Nothing in this file is downloaded automatically. Downloads need explicit approv
 | Beat This! small0 (CPJKU) | beats, downbeats | MIT (code + weights); some training audio copyrighted / limited CC | 2 ONNX exports, 12.1 + 10.4 MB, SHA-256 pinned in `beat_model.PINNED` | ADR-0012. Trained on GuitarSet (+15 sets), GTZAN held out. |
 | CREMA chord model (McFee & Bello 2017), bmcfee/crema d46b867 — **experimental, opt-in** | chords (+ key evidence) | **BSD-2-Clause** (weights in the repository) | 1 ONNX export rebuilt from `model.h5` without TensorFlow, 2.1 MB, SHA-256 pinned in `chord_model.PINNED`; `model.h5` SHA-256 `08b80e5b…a235` | ADR-0014. CPU only. Off unless `--chord-engine crema`. Trained on Isophonics, Billboard, RWC-Pop, uspop2002 annotations. Accuracy: `docs/EVALUATION.md` (0.70 chord target not met on held-out data). |
 | PANNs MobileNetV1 (Kong et al.) | instrument, vocal and genre tags | **CC BY 4.0** (weights, Zenodo 3987831); code MIT (`audioset_tagging_cnn` d2f4b8c); torchlibrosa 0.1.0 MIT (export only) | 1 ONNX export, 19.4 MB, SHA-256 pinned in `tagger.PINNED`; checkpoint SHA-256 `5f1d0943…271f` | ADR-0013. Trained on AudioSet (YouTube audio; labels CC BY 4.0). Accuracy and limits: `docs/EVALUATION.md`. |
+| ACE-Step 1.5 (turbo, base, 5 Hz language model, VAE, Qwen3 text encoder), GGUF Q8 — run by acestep.cpp `603e682` on Vulkan or CPU | music from text, instrument and vocal stems, transformation, reference, lyrics | **MIT** (code and weights as published; training data per the authors, not independently verified) | 5 GGUF files, 8.2 GB, SHA-256 pinned in `generation/runtime.py` `PINNED` | ADR-0025. Sizes, hashes, measurements and limits: `docs/GENERATION.md`. |
+| GeneralUser GS SoundFont (`684543d`), played by FluidSynth 2.6.2 | arranger instrument parts (not a neural model) | GeneralUser GS License v2.0 (commercial music allowed); FluidSynth LGPL-2.1, run as a separate program | 1 SF2, 30.8 MB, SHA-256 pinned (`SOUNDFONT_PINNED`) | ADR-0025. |
+
+No separation model is installed for normal editing: none has cleared rights
+(`docs/SEPARATION_LICENSES.md`).
 
 ### Attribution (CC BY 4.0)
 

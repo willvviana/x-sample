@@ -19,7 +19,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # Format 1-3 manifests load unchanged (no derivation) and are written back as 4.
 # 5: `Clip.link_id` (clips edited together, ADR-0023). Additive: format 1-4 manifests load
 # unchanged (no links, nothing is linked by the upgrade) and are written back as 5.
-FORMAT_VERSION = 5
+# 6: origin "generated" with `Source.generation` (what made an accepted take, ADR-0025) and
+# `Project.lyrics`. Additive: format 1-5 manifests load unchanged and are written back as 6.
+FORMAT_VERSION = 6
+MAX_LYRICS = 20000
 MAX_CHORD_CORRECTIONS = 4000
 MAX_TAGS = 100
 MAX_TRACKS = 64
@@ -69,16 +72,20 @@ class Source(_M):
     channels: int = Field(gt=0)
     bit_depth: int | None = None
     bit_rate: int | None = None
-    origin: Literal["import", "recording", "separation"] = "import"
+    origin: Literal["import", "recording", "separation", "generated"] = "import"
     device: str | None = None
     imported_at: str
     media: Media | None = None
     derived: Derivation | None = None
+    # For origin "generated": the take's own description (model, request, measurements).
+    generation: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _origin_matches_derivation(self) -> Source:
         if (self.origin == "separation") != (self.derived is not None):
             raise ValueError("origin 'separation' and a derivation go together")
+        if self.generation is not None and self.origin != "generated":
+            raise ValueError("only a generated source describes a generation")
         return self
 
 
@@ -244,6 +251,7 @@ class Project(_M):
     exports: list[ExportRecord] = Field(default_factory=list)
     history: list[HistoryEntry] = Field(default_factory=list)
     analysis: dict[str, AnalysisCorrections] = Field(default_factory=dict)
+    lyrics: str = Field(default="", max_length=MAX_LYRICS)
 
     @model_validator(mode="after")
     def _check_integrity(self) -> Project:

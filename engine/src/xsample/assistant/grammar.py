@@ -63,24 +63,25 @@ NOT_BUILT: tuple[tuple[str, str], ...] = (
     (
         r"\b(separate|isolate|extract|split out|remove)\b.*"
         r"\b(vocals?|voice|drums?|bass|guitar|piano|instruments?|stems?)\b",
-        "Real stem separation needs a separation model. None is installed, and X-Sample does not "
-        "download models without your approval. The built-in test double is not a separator.",
+        "Stem separation is not available: no separation model with cleared rights is "
+        "installed (docs/SEPARATION_LICENSES.md). The built-in test double is not a separator.",
     ),
     (
         r"\b(generate|compose|write|create|make)\b.*"
         r"\b(song|music|beat|melody|track from|intro|outro|instrumental)\b|text.to.music",
-        "Generating music needs a generation model. None is installed, and X-Sample does not "
-        "download models without your approval.",
+        "This wording was not understood as a generation request. Use the Create page, or say "
+        "for example 'generate a 30 second cinematic piece with piano and strings'.",
     ),
     (
         r"\b(genre|style|r&b|rnb|jazz|rock|hip.?hop|lo.?fi|techno|house|reggae|country)\b",
-        "Genre transformation is not built. It needs separation and generation models that are "
-        "not installed.",
+        "This wording was not understood as a transformation. Say for example 'turn this "
+        "recording into R&B', or use Transform in the AI panel.",
     ),
     (
         r"\b(vocals?|singer|voice|lyrics?|sing|rap)\b",
-        "Vocal and lyric editing is not built. It needs separation and voice models that are not "
-        "installed.",
+        "This wording was not understood as a vocal request. Say for example 'add a female "
+        "singing voice' or 'generate romantic lyrics', or use Vocals in the AI panel. Editing "
+        "an existing vocal in place is not available (it needs stem separation).",
     ),
     (
         r"\b(analy[sz]e|detect)\b|\bwhat(?:'s| is| are) the (key|tempo|bpm|chords?)\b",
@@ -102,8 +103,8 @@ NOT_BUILT: tuple[tuple[str, str], ...] = (
     (
         r"\b(replace|add|swap)\b.*\b(guitar|piano|violin|strings|synth|drums?|bass|instrument"
         r"|harmony|harmonies|chords?)\b",
-        "Adding or replacing instruments is not built. It needs transcription and instrument "
-        "rendering that are not installed.",
+        "This wording was not understood as an instrument request. Say for example 'add "
+        "piano' or 'add a violin melody', or use Instrument in the AI panel.",
     ),
     (
         r"\b(export|bounce|render|save as|download)\b",

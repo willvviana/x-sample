@@ -328,6 +328,15 @@ Template:
 - Not included: named project versions; undo of source removal (the source would have to come back); undo of exports (files are never deleted).
 - Alternatives considered: inverse operations per edit kind (more code and one more place to get linked edits wrong; the state is small); stacks inside the manifest (a format step for advisory data).
 
+## ADR-0025 — Local generation: ACE-Step 1.5 through acestep.cpp on Vulkan, and a rule-based arranger (manifest format 6)
+- Status: Accepted (owner's sprint brief, 2026-11-15); implemented.
+- Date: 2026-11-15
+- Context: Create offered six generative capabilities and none worked. The reference GPU is an RX 5700 XT (no CUDA); DirectML has not run a model of this size here; output must be usable commercially, so research-only or non-commercial weights cannot be enabled.
+- Decision: Generation runs in worker processes that start pinned command-line programs as children: `ace-lm` and `ace-synth` from acestep.cpp (built from a pinned commit with Vulkan; MIT code and MIT GGUF weights) for music from text, instrument and vocal stems over a recording, transformation and reference conditioning; and FluidSynth with the GeneralUser GS SoundFont for parts written by a rule-based arranger from the analysis. Model files are verified against `generation/runtime.py` `PINNED` before use; the engine downloads nothing (`tools/install_generation.py` does, on request). A result is a take in `generated/<run id>/` and becomes project content only when accepted (origin `generated`, provenance in `Source.generation`, manifest format 6 with `Project.lyrics`). One fidelity value drives every operation that has a preservation control and says so where the model has none. Vulkan is used when detected and each child's output is checked; the language model falls back to CPU when its text fails the check. Stem separation stays blocked: no model has cleared rights.
+- Consequences: the API process still never runs inference; ONNX Runtime is not involved, so `runtime/adapters.py` does not apply to these jobs and the Vulkan path is verified by comparing against CPU output, not by ORT profiling. Generation jobs have their own worker memory limit (12 GiB). Format 6 is not readable by older engines.
+- Not included: separation, in-place vocal replacement, a conversational language model (a fixed intent parser is used and labelled), continuation or region repainting, effects.
+- Alternatives considered: ACE-Step through PyTorch (no usable GPU backend on this machine); MusicGen and Stable Audio Open (non-commercial weights); DirectML ONNX exports of ACE-Step (none exist, weeks of work); a cloud service (violates local-first, costs money).
+
 ## Backlog (decisions not yet made)
 - Desktop packaging: Tauri vs Electron vs browser-only.
 - Specific models per feature (separation, transcription, voice conversion, generation) and their licenses.

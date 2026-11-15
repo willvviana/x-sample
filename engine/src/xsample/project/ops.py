@@ -142,8 +142,10 @@ def remove_track(p: Project, track_id: str) -> None:
 # --- sources and clips ------------------------------------------------------------------
 
 
-def add_imported_source(p: Project, source: Source) -> tuple[Source, Clip]:
-    """Register a source (once per content hash) and put it on a new track at time 0."""
+def add_imported_source(
+    p: Project, source: Source, place_at: int = 0, track_name: str | None = None
+) -> tuple[Source, Clip]:
+    """Register a source (once per content hash) and put it on a new track at `place_at`."""
     existing = next((s for s in p.sources if s.id == source.id), None)
     if existing is None:
         p.sources.append(source)
@@ -152,15 +154,17 @@ def add_imported_source(p: Project, source: Source) -> tuple[Source, Clip]:
         existing.media = source.media
     if existing.media is None:
         raise ProjectError("The imported source has no decoded audio")
-    track = add_track(p, _stem(existing.original_name))
+    if source.generation is not None:
+        existing.generation = source.generation
+    track = add_track(p, track_name or _stem(existing.original_name))
     clip = Clip(
         id=new_id("clp"),
         track_id=track.id,
         source_id=existing.id,
         source_in=0,
-        timeline_start=0,
+        timeline_start=place_at,
         duration=existing.media.frames,
-        time_map=unity_time_map(0, 0, existing.media.frames),
+        time_map=unity_time_map(0, place_at, existing.media.frames),
     )
     p.clips.append(clip)
     log(

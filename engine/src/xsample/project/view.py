@@ -51,6 +51,7 @@ class ProjectView(BaseModel):
     length_samples: int
     issues: list[str]
     undo: UndoView = UndoView()
+    lyrics: str = ""
 
 
 def source_status(
@@ -93,6 +94,7 @@ def build_view(
         path=str(root),
         recovered_from_backup=recovered,
         format_version=project.format_version,
+        lyrics=project.lyrics,
         id=project.id,
         name=project.name,
         sample_rate=project.sample_rate,

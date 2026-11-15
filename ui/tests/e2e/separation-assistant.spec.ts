@@ -54,15 +54,15 @@ test("a command is planned first, runs only on request, and reports the project'
   expect((await view(page)).tracks[0]?.gain).toBe(1);
 });
 
-test("requests that are not built are refused with the reason and change nothing", async ({
+test("requests the command box cannot do are refused with the reason and change nothing", async ({
   page,
 }) => {
   await prepare(page, 3);
   const before = await view(page);
   const cases: [string, string][] = [
-    ["make it sound like R&B", "Genre transformation is not built"],
+    ["make it sound like R&B", "not understood as a transformation"],
     ["remove the vocals", "separation model"],
-    ["generate a chorus melody", "generation model"],
+    ["generate a chorus melody", "not understood as a generation request"],
     ["mute tone; change the tempo to 90 bpm", "time-stretching"],
   ];
   for (const [text, reason] of cases) {

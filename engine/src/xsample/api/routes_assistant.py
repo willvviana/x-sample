@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from xsample.assistant import grammar, tools
+from xsample.assistant import grammar, intent, tools
 
 if TYPE_CHECKING:
     from xsample.api.app import EngineState
@@ -28,6 +28,10 @@ class PlanRequest(_Req):
     playhead: int = Field(default=0, ge=0)
     clip_id: str | None = Field(default=None, max_length=64)
     selection: SelectionIn | None = None
+
+
+class IntentRequest(_Req):
+    text: str = Field(min_length=1, max_length=2000)
 
 
 class RunRequest(_Req):
@@ -60,6 +64,11 @@ def build_assistant_router(state: EngineState) -> APIRouter:
             supported=grammar.SUPPORTED,
             not_built=sorted({reason for _pattern, reason in grammar.NOT_BUILT}),
         )
+
+    @api.post("/assistant/intent", response_model=intent.Intent, tags=["assistant"])
+    def generation_intent(req: IntentRequest) -> intent.Intent:
+        """Read a plain-language request as a generation request. Nothing is executed."""
+        return intent.interpret(req.text)
 
     @api.post("/assistant/plan", response_model=grammar.Plan, tags=["assistant"])
     def plan(req: PlanRequest) -> grammar.Plan:

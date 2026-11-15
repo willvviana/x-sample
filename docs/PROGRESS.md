@@ -284,3 +284,37 @@ S4k engine (linked editing, `docs/SEPARATION_S4_PLAN.md` §6), then S4i, S4j.
   two Ctrl+Z restored one clip. No console error, no non-local request, original SHA-256
   unchanged. Report, screenshots and the export are in
   `%LOCALAPPDATA%\X-Sample\evaluations\2026-11-14-studio-ui`, not in Git.
+
+## AI music studio sprint: local generation (2026-11-15)
+
+- Create's capabilities now run locally (ADR-0025, `docs/GENERATION.md`): music from a
+  description, instrument stems, sung vocals, lyrics, genre transformation and reference
+  conditioning with ACE-Step 1.5 (acestep.cpp, Vulkan on the RX 5700 XT, CPU fallback), and
+  instrument parts from a rule-based arranger rendered with FluidSynth. Models: 8.2 GB,
+  MIT, pinned by SHA-256. Stem separation remains blocked on licensing; a conversational
+  language model was not integrated (fixed intent parser, labelled).
+- One fidelity slider; measured on the real recording to move the result monotonically
+  (40 % / 80 % / 100 %: loudness-contour similarity 0.66 / 0.79 / 0.90, harmony 0.16 / 0.58 /
+  0.76).
+- Takes: generated audio is previewed, compared, accepted onto its own track (origin
+  `generated`, provenance kept, manifest format 6), regenerated or discarded.
+- Real-audio acceptance run on `enhanced storm.mp3`: every step passed except separation
+  (blocked). Nobody listened; results are signal measurements. Weak points found by the
+  tagger: the ACE-Step "piano" stem reads as organ, the lead vocal reads closer to speech.
+  Lyrics ran on CPU because the language model's Vulkan output failed its check.
+- Tests changed on purpose: the format-version assertions (5 to 6) in `test_stems.py`,
+  `test_placement.py`, `test_linked_editing.py`; the refusal texts in `test_assistant.py`
+  and `separation-assistant.spec.ts`, which described "generation is not built".
+- Found and fixed while testing: `take_dir` accepted any run id (a caller removing the
+  folder could have been pointed at the project root; the routes already validated ids);
+  the intent parser read "make the piano track louder" as "add piano".
+- Not done: pan, fades, effects, VRAM/RAM peaks of generation, listening review, the
+  download path of `tools/install_generation.py` (its report mode was run; the files on this
+  machine were installed by hand with the same URLs and checksums).
+- Also found and fixed: closing a project left the editor's panels mounted until the next
+  project poll, so one of their polls could ask about the closed project (409 in the
+  console; this failed `workspace.spec.ts:54` once). The panels are now unmounted while the
+  project closes.
+- Working-tree gate (2026-11-15): pytest 746, gpu 12, research 5, generation 4 (real
+  inference), ruff, mypy, `npm run check`, e2e 224 passed in one run (the run before the
+  close fix had the one failure above). No clean-clone run was made for this change set.

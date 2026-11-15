@@ -271,6 +271,18 @@ def separate_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
         raise TaskCancelledError() from exc
 
 
+def generate_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
+    from xsample.generation import job as generation_job
+
+    return generation_job.run_generation(params, lambda f, m: ctx.progress(f, m), ctx.cancelled)
+
+
+def write_lyrics(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
+    from xsample.generation import job as generation_job
+
+    return generation_job.write_lyrics(params, lambda f, m: ctx.progress(f, m), ctx.cancelled)
+
+
 # --- test-only tasks (enabled with --enable-test-tasks) ----------------------------
 
 
@@ -326,6 +338,8 @@ TASKS: dict[str, TaskFn] = {
     "verify_project": verify_project,
     "analyze_audio": analyze_audio,
     "separate_audio": separate_audio,
+    "generate_audio": generate_audio,
+    "write_lyrics": write_lyrics,
     "test.steps": test_steps,
     "test.crash": test_crash,
     "test.hang": test_hang,

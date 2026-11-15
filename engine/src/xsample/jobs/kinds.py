@@ -57,8 +57,12 @@ class ImportParams(_Params):
     original_name: str = Field(max_length=255)
     sample_rate: int = Field(ge=8000, le=192000)
     channels: Literal["keep", "mono", "stereo"] = "keep"
-    origin: Literal["import", "recording", "separation"] = "import"
+    origin: Literal["import", "recording", "separation", "generated"] = "import"
     device: str | None = None
+    # A take accepted from `generate_audio`: what made it, where its clip goes and its name.
+    generation: dict[str, Any] | None = None
+    place_at: int = Field(0, ge=0)
+    track_name: str | None = Field(None, max_length=120)
     rebuild_source_id: str | None = None
     rebuild_stored_path: str | None = None
 
@@ -121,6 +125,77 @@ class SeparateParams(_Params):
     overlap: float | None = Field(None, ge=0.0, le=0.75)
     # Only tests set this. Test doubles are not separation and are refused otherwise.
     allow_test_double: bool = False
+
+
+class GenerateParams(_Params):
+    """One generation (ADR-0025). Paths are project-relative; the engine fills them in."""
+
+    project_dir: str
+    data_dir: str
+    run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    task: Literal["music", "instrument", "vocals", "transform"]
+    engine: Literal["acestep", "arranger"]
+    backend: Literal["vulkan", "cpu"] = "vulkan"
+    title: str = Field("", max_length=120)
+    prompt: str = Field("", max_length=2000)
+    lyrics: str = Field("", max_length=6000)
+    vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
+    instrument: str | None = Field(None, pattern=r"^[a-z]{3,12}$")
+    vocal_kind: Literal["lead", "backing"] | None = None
+    fidelity: float = Field(0.8, ge=0.1, le=1.0)
+    seed: int = Field(ge=0, le=2**31 - 1)
+    duration_s: float | None = Field(None, ge=5.0, le=480.0)
+    sample_rate: int = Field(ge=8000, le=192000)
+    source_id: str | None = Field(None, pattern=r"^src_[0-9a-f]{12}$")
+    media_path: str | None = Field(None, max_length=300)
+    source_frames: int | None = Field(None, gt=0)
+    source_rms: float | None = Field(None, ge=0.0)
+    reference_source_id: str | None = Field(None, pattern=r"^src_[0-9a-f]{12}$")
+    reference_media_path: str | None = Field(None, max_length=300)
+    context_path: str | None = Field(None, max_length=300)
+    bpm: int | None = Field(None, ge=30, le=300)
+    keyscale: str | None = Field(None, max_length=20)
+    timesignature: str | None = Field(None, pattern=r"^[2-9]$")
+
+
+class LyricsParams(_Params):
+    data_dir: str
+    work_dir: str
+    prompt: str = Field(min_length=1, max_length=2000)
+    vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
+    backend: Literal["vulkan", "cpu"] = "vulkan"
+    seed: int | None = Field(None, ge=0, le=2**31 - 1)
+
+
+GiB = 1024 * MiB
+# ACE-Step through acestep.cpp (docs/GENERATION.md). One module is resident on the GPU at a
+# time; the largest is the 1.6 GiB transformer plus its activations. The RAM limit is for the
+# worker's child process, which holds a model in RAM while it is loaded (and all of it on CPU).
+GENERATION_VRAM = int(3.5 * GiB)
+GENERATION_RAM_LIMIT = 12 * GiB
+
+
+def _generate_uses_gpu(p: BaseModel) -> bool:
+    return getattr(p, "engine", "acestep") == "acestep" and getattr(p, "backend", "") == "vulkan"
+
+
+def _generate_vram(p: BaseModel) -> int:
+    return GENERATION_VRAM if _generate_uses_gpu(p) else 0
+
+
+def _generate_ram(p: BaseModel) -> int:
+    if getattr(p, "engine", "acestep") == "arranger":
+        return 600 * MiB
+    return 4 * GiB if _generate_uses_gpu(p) else 8 * GiB
+
+
+def _generate_timeout(p: BaseModel) -> float:
+    # CPU generation with the base model runs many times slower than real time.
+    seconds = float(getattr(p, "duration_s", None) or 0.0)
+    frames, rate = getattr(p, "source_frames", None), getattr(p, "sample_rate", 48000)
+    if frames:
+        seconds = max(seconds, frames / rate)
+    return min(6 * 3600.0, 900.0 + 40.0 * seconds)
 
 
 # Tagger (PANNs MobileNetV1, 10 s windows), measured on the reference machine: ~48 MiB
@@ -247,6 +322,9 @@ class JobKind:
     # Extra seconds, on top of the engine's grace period, that a cancelled job of this
     # kind may need to reach its next cancellation check before it is killed.
     cancel_latency_s: Callable[[BaseModel], float] | None = None
+    # Per-process memory limit of the worker (and its children) when the kind needs more than
+    # the engine default; None keeps the default.
+    memory_limit_bytes: int | None = None
 
 
 KINDS: dict[str, JobKind] = {
@@ -298,6 +376,26 @@ KINDS: dict[str, JobKind] = {
         public=False,
         timeout_s=_separate_timeout,
         cancel_latency_s=_separate_cancel_latency,
+    ),
+    "generate_audio": JobKind(
+        GenerateParams,
+        _generate_uses_gpu,
+        est_vram_bytes=_generate_vram,
+        est_ram_bytes=_generate_ram,
+        public=False,
+        timeout_s=_generate_timeout,
+        cancel_latency_s=lambda _: 3.0,
+        memory_limit_bytes=GENERATION_RAM_LIMIT,
+    ),
+    "write_lyrics": JobKind(
+        LyricsParams,
+        _uses_gpu_backend,
+        est_vram_bytes=lambda p: GENERATION_VRAM if _uses_gpu_backend(p) else 0,
+        est_ram_bytes=lambda _: 4 * GiB,
+        public=False,
+        timeout_s=lambda _: 1800.0,
+        cancel_latency_s=lambda _: 3.0,
+        memory_limit_bytes=GENERATION_RAM_LIMIT,
     ),
     "test.steps": JobKind(StepsParams, lambda _: False, test_only=True),
     "test.crash": JobKind(CrashParams, lambda _: False, test_only=True),

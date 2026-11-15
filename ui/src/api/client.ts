@@ -35,6 +35,48 @@ export type AssistantReport = components["schemas"]["Report"];
 export type AssistantPlanRequest = components["schemas"]["PlanRequest"];
 export type PlacementItem = components["schemas"]["PlacementItem"];
 export type PlacementResult = components["schemas"]["PlacementResult"];
+export type GenerationCapabilities = components["schemas"]["GenerationCapabilities"];
+export type GenerationCapability = components["schemas"]["GenerationCapability"];
+export type GenerationJob = components["schemas"]["GenerationJob"];
+export type GenerationRequest = components["schemas"]["GenerationRequest"];
+export type GenerationIntent = components["schemas"]["Intent"];
+export type GenerationEstimate = components["schemas"]["Estimate"];
+
+/** What made a take, as the engine wrote it next to the audio (generated/<id>/take.json). */
+export interface Take {
+  id: string;
+  task: "music" | "instrument" | "vocals" | "transform";
+  engine: "acestep" | "arranger";
+  title: string;
+  prompt: string;
+  lyrics: string;
+  instrument: string | null;
+  vocal_kind: "lead" | "backing" | null;
+  fidelity: number;
+  fidelity_mapping?: string;
+  seed: number;
+  source_id: string | null;
+  reference_source_id: string | null;
+  device: string;
+  created_at: string;
+  accepted_at?: string;
+  notes: string[];
+  model: { name: string; kind: string; license: string };
+  measurements: {
+    duration_s: number;
+    peak_dbfs: number | null;
+    rms_dbfs: number | null;
+    clipped_samples: number;
+    silent_fraction: number;
+  };
+  similarity_to_source?: { loudness_contour: number; harmony: number } | null;
+  timings: { wall_s: number; audio_s: number };
+}
+
+export interface Generations {
+  takes: Take[];
+  jobs: GenerationJob[];
+}
 
 // Same origin when the engine serves the built UI; the engine port during `vite` dev.
 const ENGINE_URL: string =
@@ -398,6 +440,56 @@ export class EngineClient {
   }
   placeSources(items: PlacementItem[], at = 0): Promise<PlacementResult> {
     return this.post("/api/project/placements", { at, items });
+  }
+
+  // --- generation (ADR-0025) ---
+  generationCapabilities(): Promise<GenerationCapabilities> {
+    return this.request("/api/generation/capabilities");
+  }
+  generationEstimate(
+    task: GenerationRequest["task"],
+    seconds: number,
+    engine: "acestep" | "arranger",
+  ): Promise<GenerationEstimate> {
+    const q = new URLSearchParams({ task, seconds: String(seconds), engine });
+    return this.request(`/api/generation/estimate?${q.toString()}`);
+  }
+  generations(): Promise<Generations> {
+    return this.request<Generations>("/api/project/generations");
+  }
+  startGeneration(body: GenerationRequest): Promise<GenerationJob> {
+    return this.post("/api/project/generations", body);
+  }
+  generationJob(id: string): Promise<GenerationJob> {
+    return this.request(`/api/generation/jobs/${encodeURIComponent(id)}`);
+  }
+  cancelGeneration(id: string): Promise<GenerationJob> {
+    return this.post(`/api/generation/jobs/${encodeURIComponent(id)}/cancel`);
+  }
+  async takeAudio(id: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    const init: RequestInit = signal ? { signal } : {};
+    return (
+      await this.raw(`/api/project/generations/${encodeURIComponent(id)}/audio`, init)
+    ).arrayBuffer();
+  }
+  /** Import the take as a source on its own track; returns the import job. */
+  acceptTake(id: string, at?: number): Promise<Job> {
+    return this.post(
+      `/api/project/generations/${encodeURIComponent(id)}/accept`,
+      at === undefined ? {} : { at },
+    );
+  }
+  discardTake(id: string): Promise<void> {
+    return this.del(`/api/project/generations/${encodeURIComponent(id)}`);
+  }
+  writeLyrics(prompt: string, language = "en"): Promise<GenerationJob> {
+    return this.post("/api/generation/lyrics", { prompt, vocal_language: language });
+  }
+  saveLyrics(text: string): Promise<ProjectView> {
+    return this.put("/api/project/lyrics", { text });
+  }
+  generationIntent(text: string): Promise<GenerationIntent> {
+    return this.post("/api/assistant/intent", { text });
   }
 
   jobs(): Promise<Job[]> {

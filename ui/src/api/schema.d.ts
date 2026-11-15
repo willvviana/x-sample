@@ -891,6 +891,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/assistant/intent": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Generation Intent
+     * @description Read a plain-language request as a generation request. Nothing is executed.
+     */
+    post: operations["generation_intent_api_assistant_intent_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/assistant/plan": {
     parameters: {
       query?: never;
@@ -931,10 +951,191 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/generation/capabilities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Capabilities */
+    get: operations["capabilities_api_generation_capabilities_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/generation/estimate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Estimate */
+    get: operations["estimate_api_generation_estimate_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/generations": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Generations */
+    get: operations["list_generations_api_project_generations_get"];
+    put?: never;
+    /** Start */
+    post: operations["start_api_project_generations_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/generations/{run_id}/audio": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Take Audio */
+    get: operations["take_audio_api_project_generations__run_id__audio_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/generations/{run_id}/accept": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Accept
+     * @description Import the take as a source on its own track (an `import_audio` job).
+     */
+    post: operations["accept_api_project_generations__run_id__accept_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/generations/{run_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Discard */
+    delete: operations["discard_api_project_generations__run_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/generation/jobs/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Job Status */
+    get: operations["job_status_api_generation_jobs__job_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/generation/jobs/{job_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Cancel */
+    post: operations["cancel_api_generation_jobs__job_id__cancel_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/generation/lyrics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Write Lyrics */
+    post: operations["write_lyrics_api_generation_lyrics_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/lyrics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Save Lyrics */
+    put: operations["save_lyrics_api_project_lyrics_put"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** AcceptRequest */
+    AcceptRequest: {
+      /** At */
+      at?: number | null;
+      /** Track Name */
+      track_name?: string | null;
+    };
     /**
      * AnalysisCorrections
      * @description User corrections for one source. Kept in the manifest, never in the analysis cache, so
@@ -1487,6 +1688,37 @@ export interface components {
        */
       evaluated: boolean;
     };
+    /** EngineInfo */
+    EngineInfo: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Kind */
+      kind: string;
+      /** Available */
+      available: boolean;
+      /** Reason */
+      reason: string | null;
+      /** License */
+      license: string;
+      /** Version */
+      version: string;
+      /** Device */
+      device: string;
+    };
+    /** Estimate */
+    Estimate: {
+      /** Seconds */
+      seconds: number;
+      /** Backend */
+      backend: string;
+      /**
+       * Basis
+       * @enum {string}
+       */
+      basis: "measured" | "default";
+    };
     /** ExportRecord */
     ExportRecord: {
       /** Id */
@@ -1556,6 +1788,146 @@ export interface components {
       /** Sources */
       sources: components["schemas"]["VerdictSource"][];
     };
+    /** GenerationCapabilities */
+    GenerationCapabilities: {
+      /** Engines */
+      engines: components["schemas"]["EngineInfo"][];
+      /** Capabilities */
+      capabilities: components["schemas"]["GenerationCapability"][];
+      /** Instruments */
+      instruments: components["schemas"]["InstrumentOut"][];
+      /**
+       * Default Backend
+       * @enum {string}
+       */
+      default_backend: "vulkan" | "cpu";
+    };
+    /** GenerationCapability */
+    GenerationCapability: {
+      /**
+       * Id
+       * @enum {string}
+       */
+      id: "music" | "instrument" | "vocals" | "lyrics" | "transform" | "reference" | "separation";
+      /** Label */
+      label: string;
+      /** Available */
+      available: boolean;
+      /** Engines */
+      engines: string[];
+      /** Reason */
+      reason: string | null;
+      /** Detail */
+      detail: string;
+    };
+    /** GenerationJob */
+    GenerationJob: {
+      /** Id */
+      id: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "generate_audio" | "write_lyrics";
+      /** State */
+      state: string;
+      /** Progress */
+      progress: number;
+      /** Message */
+      message: string | null;
+      /** Error */
+      error: string | null;
+      /** Task */
+      task: string;
+      /** Engine */
+      engine: string;
+      /** Title */
+      title: string;
+      /** Run Id */
+      run_id: string | null;
+      /** Backend */
+      backend: string;
+      /** Estimate S */
+      estimate_s: number | null;
+      /** Created At */
+      created_at: number;
+      /** Started At */
+      started_at: number | null;
+      /** Finished At */
+      finished_at: number | null;
+      /** Take */
+      take?: {
+        [key: string]: unknown;
+      } | null;
+      /** Lyrics */
+      lyrics?: {
+        [key: string]: unknown;
+      } | null;
+    };
+    /** GenerationRequest */
+    GenerationRequest: {
+      /**
+       * Task
+       * @enum {string}
+       */
+      task: "music" | "instrument" | "vocals" | "transform";
+      /** Engine */
+      engine?: ("acestep" | "arranger") | null;
+      /**
+       * Prompt
+       * @default
+       */
+      prompt: string;
+      /**
+       * Lyrics
+       * @default
+       */
+      lyrics: string;
+      /**
+       * Vocal Language
+       * @default en
+       */
+      vocal_language: string;
+      /** Instrument */
+      instrument?: string | null;
+      /**
+       * Vocal Kind
+       * @default lead
+       * @enum {string}
+       */
+      vocal_kind: "lead" | "backing";
+      /** Source Id */
+      source_id?: string | null;
+      /** Reference Source Id */
+      reference_source_id?: string | null;
+      /**
+       * Duration S
+       * @default 30
+       */
+      duration_s: number;
+      /**
+       * Fidelity
+       * @default 0.8
+       */
+      fidelity: number;
+      /** Seed */
+      seed?: number | null;
+      /**
+       * Backend
+       * @default auto
+       * @enum {string}
+       */
+      backend: "auto" | "vulkan" | "cpu";
+    };
+    /** Generations */
+    Generations: {
+      /** Takes */
+      takes: {
+        [key: string]: unknown;
+      }[];
+      /** Jobs */
+      jobs: components["schemas"]["GenerationJob"][];
+    };
     /** GpuInfo */
     GpuInfo: {
       /** Name */
@@ -1604,6 +1976,56 @@ export interface components {
       status: "ok";
       /** Version */
       version: string;
+    };
+    /** InstrumentOut */
+    InstrumentOut: {
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+    };
+    /** Intent */
+    Intent: {
+      /**
+       * Interpreter
+       * @default deterministic intent parser (no language model)
+       */
+      interpreter: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "generation" | "lyrics" | "fidelity" | "none";
+      /** Request */
+      request?: {
+        [key: string]: unknown;
+      } | null;
+      /** Lyrics Prompt */
+      lyrics_prompt?: string | null;
+      /** Fidelity */
+      fidelity?: number | null;
+      /**
+       * Needs Source
+       * @default false
+       */
+      needs_source: boolean;
+      /**
+       * Needs Lyrics
+       * @default false
+       */
+      needs_lyrics: boolean;
+      /**
+       * Summary
+       * @default
+       */
+      summary: string;
+      /** Reason */
+      reason?: string | null;
+    };
+    /** IntentRequest */
+    IntentRequest: {
+      /** Text */
+      text: string;
     };
     /** JobOut */
     JobOut: {
@@ -1767,6 +2189,27 @@ export interface components {
        * @default The file is written on this computer only.
        */
       note: string;
+    };
+    /** LyricsRequest */
+    LyricsRequest: {
+      /** Prompt */
+      prompt: string;
+      /**
+       * Vocal Language
+       * @default en
+       */
+      vocal_language: string;
+      /**
+       * Backend
+       * @default auto
+       * @enum {string}
+       */
+      backend: "auto" | "vulkan" | "cpu";
+    };
+    /** LyricsText */
+    LyricsText: {
+      /** Text */
+      text: string;
     };
     /**
      * Media
@@ -2129,6 +2572,11 @@ export interface components {
        *     }
        */
       undo: components["schemas"]["UndoView"];
+      /**
+       * Lyrics
+       * @default
+       */
+      lyrics: string;
     };
     /** PromotionOut */
     PromotionOut: {
@@ -2595,13 +3043,17 @@ export interface components {
        * @default import
        * @enum {string}
        */
-      origin: "import" | "recording" | "separation";
+      origin: "import" | "recording" | "separation" | "generated";
       /** Device */
       device?: string | null;
       /** Imported At */
       imported_at: string;
       media?: components["schemas"]["Media"] | null;
       derived?: components["schemas"]["Derivation"] | null;
+      /** Generation */
+      generation?: {
+        [key: string]: unknown;
+      } | null;
       /**
        * Status
        * @enum {string}
@@ -4814,6 +5266,39 @@ export interface operations {
       };
     };
   };
+  generation_intent_api_assistant_intent_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["IntentRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Intent"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   plan_api_assistant_plan_post: {
     parameters: {
       query?: never;
@@ -4867,6 +5352,336 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Report"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  capabilities_api_generation_capabilities_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationCapabilities"];
+        };
+      };
+    };
+  };
+  estimate_api_generation_estimate_get: {
+    parameters: {
+      query: {
+        task: "music" | "instrument" | "vocals" | "transform";
+        seconds: number;
+        engine?: "acestep" | "arranger";
+        backend?: "auto" | "vulkan" | "cpu";
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Estimate"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_generations_api_project_generations_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Generations"];
+        };
+      };
+    };
+  };
+  start_api_project_generations_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["GenerationRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  take_audio_api_project_generations__run_id__audio_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  accept_api_project_generations__run_id__accept_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["AcceptRequest"] | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  discard_api_project_generations__run_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  job_status_api_generation_jobs__job_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  cancel_api_generation_jobs__job_id__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  write_lyrics_api_generation_lyrics_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LyricsRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  save_lyrics_api_project_lyrics_put: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LyricsText"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
         };
       };
       /** @description Validation Error */

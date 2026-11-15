@@ -62,5 +62,6 @@ markers = [
     "gpu: requires a working DirectML GPU (run with -m gpu)",
     "hardware: records from real audio devices (run with -m hardware)",
     "research: needs the HTDemucs research export installed locally (run with -m research)",
+    "generation: runs the locally installed generation runtimes and models (run with -m generation)",
 ]
-addopts = "-m 'not gpu and not hardware and not research' -ra"
+addopts = "-m 'not gpu and not hardware and not research and not generation' -ra"

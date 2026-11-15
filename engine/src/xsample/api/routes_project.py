@@ -23,7 +23,14 @@ from xsample.separation.provenance import blockers_for_derived
 if TYPE_CHECKING:
     from xsample.api.app import EngineState
 
-BUSY_KINDS = {"import_audio", "export_audio", "record_audio", "verify_project", "analyze_audio"}
+BUSY_KINDS = {
+    "import_audio",
+    "export_audio",
+    "record_audio",
+    "verify_project",
+    "analyze_audio",
+    "generate_audio",
+}
 _MEDIA_TYPES = {".wav": "audio/wav", ".flac": "audio/flac"}
 
 

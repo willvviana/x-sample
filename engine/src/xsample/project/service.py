@@ -304,8 +304,25 @@ class ProjectService:
 
                 self.edit(rebuild)
                 return
-            source = Source(**result["source"], imported_at=now_iso(), media=media)
-            self.edit(lambda p: ops.add_imported_source(p, source))
+            source = Source(
+                **result["source"],
+                imported_at=now_iso(),
+                media=media,
+                generation=params.get("generation"),
+            )
+            self.edit(
+                lambda p: ops.add_imported_source(
+                    p, source, int(params.get("place_at") or 0), params.get("track_name")
+                )
+            )
+
+    def set_lyrics(self, text: str) -> ProjectView:
+        def change(p: Project) -> None:
+            p.lyrics = text
+            ops.log(p, "lyrics.edit", characters=len(text))
+
+        self.edit(change)
+        return self.view_required()
 
     # --- separated stems (ADR-0020) ---------------------------------------------------------------
 

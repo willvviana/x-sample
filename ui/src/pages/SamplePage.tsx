@@ -29,6 +29,7 @@ const ORIGIN: Record<Source["origin"], string> = {
   import: "Imported",
   recording: "Recorded",
   separation: "Stem",
+  generated: "Generated",
 };
 
 /**

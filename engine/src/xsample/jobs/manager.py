@@ -238,11 +238,9 @@ class JobManager:
                 f"{self.settings.vram_budget_bytes} B"
             )
         ram = spec.est_ram_bytes(params)
-        if ram > self.settings.worker_memory_limit_bytes:
-            raise JobRejectedError(
-                f"{kind}: estimated RAM {ram} B exceeds worker limit "
-                f"{self.settings.worker_memory_limit_bytes} B"
-            )
+        limit = spec.memory_limit_bytes or self.settings.worker_memory_limit_bytes
+        if ram > limit:
+            raise JobRejectedError(f"{kind}: estimated RAM {ram} B exceeds worker limit {limit} B")
         available = int(psutil.virtual_memory().available)
         if ram > available:
             raise JobRejectedError(f"{kind}: estimated RAM {ram} B exceeds available {available} B")
@@ -297,7 +295,9 @@ class JobManager:
         if self.settings.block_network_in_workers:
             env["XSAMPLE_BLOCK_NETWORK"] = "1"
 
-        job_object = WorkerJobObject(self.settings.worker_memory_limit_bytes)
+        job_object = WorkerJobObject(
+            KINDS[job.kind].memory_limit_bytes or self.settings.worker_memory_limit_bytes
+        )
         cancel_event = CancelEvent.create()
         stop_event = CancelEvent.create()
         proc = subprocess.Popen(

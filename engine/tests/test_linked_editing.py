@@ -286,7 +286,7 @@ def test_a_format_4_project_opens_unlinked_and_is_only_rewritten_on_an_edit(
     now = clips(reopened)
     assert now[placed[0].id].timeline_start == 2000 and now[placed[1].id].timeline_start == 1000
     written = json.loads(path.read_text("utf-8"))
-    assert written["format_version"] == FORMAT_VERSION == 5
+    assert written["format_version"] == FORMAT_VERSION == 6
     assert (root / (layout.MANIFEST + ".bak")).read_bytes() == old_bytes, "format 4 kept as .bak"
     assert {p.name: p.read_bytes() for p in (root / "sources").iterdir()} == sources_before
     reopened.close()

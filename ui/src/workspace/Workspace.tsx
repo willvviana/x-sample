@@ -26,6 +26,7 @@ import { usePlayable } from "./usePlayable";
 import { useMixer } from "./useMixer";
 import type { MixPatch } from "./mixer";
 import { TrackList } from "./TracksPanel";
+import { AiStudio } from "../generation/AiStudio";
 import { usePlayback } from "./playback";
 import { previewWindow } from "./previewWindow";
 import { stepLabel } from "./undoLabels";
@@ -70,6 +71,9 @@ export function Workspace({
   const projectPoll = usePolling(loadProject, 800);
   const jobsPoll = usePolling(loadJobs, 500);
   const [error, setError] = useState<string>();
+  // While the project is being closed its panels are unmounted, so none of their polls can ask
+  // the engine about a project that is no longer open (the engine answers those with 409).
+  const [closing, setClosing] = useState(false);
   const [playhead, setPlayhead] = useState(0);
   const [selection, setSelection] = useState<Selection>();
   const [clipId, setClipId] = useState<string>();
@@ -420,17 +424,31 @@ export function Workspace({
     };
   }, []);
 
+  // Closing ends when the engine reports no open project, or when closing failed.
+  useEffect(() => {
+    if (closing && (!project || error !== undefined)) setClosing(false);
+  }, [closing, project, error]);
+
   // Until the first answer arrives we do not know whether a project is open. Showing the
   // chooser meanwhile offers actions on a state that is about to be replaced.
-  if (projectPoll.data === undefined && projectPoll.error === undefined) {
+  if (closing || (projectPoll.data === undefined && projectPoll.error === undefined)) {
     return (
       <div className="workspace" data-testid="workspace-loading" aria-busy="true">
-        <p className="muted">Loading project…</p>
+        <p className="muted">{closing ? "Closing project…" : "Loading project…"}</p>
       </div>
     );
   }
 
-  if (page === "create") return <CreatePage project={project} onNavigate={onNavigate} />;
+  if (page === "create") {
+    return (
+      <CreatePage
+        client={client}
+        project={project}
+        onNavigate={onNavigate}
+        onChanged={projectPoll.refresh}
+      />
+    );
+  }
 
   if (page === "library") {
     return (
@@ -516,6 +534,7 @@ export function Workspace({
               disabled={busy}
               onClick={() => {
                 playback.stop();
+                setClosing(true);
                 void apply(() => client.closeProject());
               }}
               data-testid="close-project"
@@ -831,6 +850,15 @@ export function Workspace({
             projectPoll.refresh();
             jobsPoll.refresh();
           }}
+          onError={report}
+        />
+
+        <AiStudio
+          key={project.id}
+          client={client}
+          project={project}
+          preferredSourceId={activeClip?.source_id}
+          onChanged={projectPoll.refresh}
           onError={report}
         />
 

@@ -154,16 +154,16 @@ def test_ambiguous_requests_ask_instead_of_guessing(
 @pytest.mark.parametrize(
     ("text", "needle"),
     [
-        ("make it sound like R&B", "Genre transformation is not built"),
+        ("make it sound like R&B", "not understood as a transformation"),
         ("remove the vocals", "separation model"),
         ("isolate the drums", "separation model"),
-        ("generate a song about the sea", "generation model"),
-        ("write an intro", "generation model"),
+        ("generate a song about the sea", "not understood as a generation request"),
+        ("write an intro", "not understood as a generation request"),
         ("change the tempo to 120 bpm", "time-stretching"),
         ("transpose up 2 semitones", "pitch-shifting"),
         ("add reverb to center", "Effects"),
-        ("replace the guitar with a piano", "instruments is not built"),
-        ("change the singer", "Vocal and lyric editing is not built"),
+        ("replace the guitar with a piano", "not understood as an instrument request"),
+        ("change the singer", "not understood as a vocal request"),
         ("export this as flac", "Export selection"),
         ("what is the key", "Analysis panel"),
         ("analyze the chords", "Analysis panel"),
@@ -305,7 +305,7 @@ def test_api_plan_is_read_only_and_run_edits(
     assert track["muted"] is True and db(track["gain"]) == pytest.approx(-6.0)
 
     r = client.post("/api/assistant/plan", headers=auth, json={"text": "make it sound like jazz"})
-    assert r.json()["steps"] == [] and "not built" in r.json()["unsupported"][0]["reason"]
+    assert r.json()["steps"] == [] and "AI panel" in r.json()["unsupported"][0]["reason"]
 
     assert client.post("/api/assistant/run", headers=auth, json={"steps": []}).status_code == 422
     assert (

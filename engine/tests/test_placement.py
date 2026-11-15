@@ -219,7 +219,7 @@ def test_placement_works_in_projects_that_were_older_formats(
     service.open(str(root))
     placed = service.place_sources([(src_id, None, "again")], 5)
     assert placed[0][0].timeline_start == 5
-    assert json.loads((root / layout.MANIFEST).read_text(encoding="utf-8"))["format_version"] == 5
+    assert json.loads((root / layout.MANIFEST).read_text(encoding="utf-8"))["format_version"] == 6
 
 
 def test_concurrent_placements_all_land_and_the_project_stays_consistent(

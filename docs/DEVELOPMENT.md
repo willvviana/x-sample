@@ -76,6 +76,8 @@ engine/                     Python 3.12 package `xsample` (uv-managed, uv.lock c
     audio/                  ffmpeg probe/decode, import, peaks, render/export, capture, meter
     analysis/               DSP analyzers, versioned sidecars, corrections (ADR-0011); Beat This!
                             (ADR-0012), PANNs tagger (ADR-0013), CREMA chords + HCQT (ADR-0014)
+    generation/             ACE-Step 1.5 via acestep.cpp children, arranger + FluidSynth, takes
+                            (ADR-0025, docs/GENERATION.md)
     project/                layout, manifest schema, atomic store/recovery/lock, edit ops, service
     runtime/                CPU/DirectML/Vulkan adapters, probes, registry, model_manifest
                             (tracked, ADR-0019), Windows GPU detection
@@ -240,6 +242,8 @@ uv sync --locked
 uv run pytest                        # unit + integration (GPU and hardware tests excluded)
 uv run pytest -m gpu                 # DirectML verification; set XSAMPLE_EXPECT_GPU on other GPUs
 uv run pytest -m hardware            # opt-in: real mic + loopback (plays a quiet tone)
+uv run pytest -m generation          # opt-in: real generation with the installed runtimes
+uv run python tools/install_generation.py   # report (or --install) generation runtimes/models
 uv run ruff check . ; uv run ruff format --check . ; uv run mypy
 uv run python -m xsample.cli doctor  # read-only environment check
 uv run python -m xsample.cli smoke   # throwaway engine, end-to-end checks
@@ -265,6 +269,11 @@ A change is done when all of these pass:
 Also:
 - **Network:** tests never use the network. `netguard` blocks non-loopback sockets, and
   Playwright aborts non-local requests.
+- **Generation (ADR-0025):** model files are verified against `generation/runtime.PINNED`;
+  inference runs only in children of a worker process; a take becomes project content only
+  when the user accepts it. A capability is reported available only with its runtime and
+  verified files, and results are described by measurements, never as heard. `ace-lm` on
+  Vulkan runs with `--no-fa`, its text is checked, and it falls back to CPU.
 - **Research models:** HTDemucs is registered only when `XSAMPLE_RESEARCH_MODELS=1` is set and
   only for the `research_eval` purpose; `uv run pytest -m research` needs the export installed
   locally (`tools/export_htdemucs.py`, `tools/install_htdemucs.py`). It is never a product

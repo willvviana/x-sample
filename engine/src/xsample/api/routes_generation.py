@@ -1,0 +1,644 @@
+"""Generation routes (ADR-0025): capabilities, takes, lyrics. All require the API token.
+
+A generation is a `generate_audio` job that writes a take under `generated/` in the open
+project. The take is previewed from there; accepting it imports it as a source on its own
+track (the ordinary import path), after which it is edited like any other audio.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import shutil
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from fastapi import APIRouter
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from xsample.analysis.effective import effective
+from xsample.analysis.schema import AnalysisResult
+from xsample.api import schemas
+from xsample.generation import arranger, runtime
+from xsample.generation import job as generation_job
+from xsample.jobs.manager import JobNotFoundError, JobRejectedError
+from xsample.project import layout
+from xsample.project.model import AnalysisCorrections, Project, Source
+from xsample.project.store import ConflictError, ProjectError, ProjectNotFoundError
+from xsample.project.view import ProjectView
+
+if TYPE_CHECKING:
+    from xsample.api.app import EngineState
+
+Task = Literal["music", "instrument", "vocals", "transform"]
+GENERATION_KINDS = {"generate_audio", "write_lyrics"}
+SEPARATION_BLOCKER = (
+    "No separation model with cleared rights is installed. Every open model checked "
+    "(HTDemucs, Open-Unmix, Spleeter, MDX, RoFormer) has weights whose license or "
+    "training-data rights are unresolved or non-commercial (docs/SEPARATION_LICENSES.md). "
+    "HTDemucs remains research-only."
+)
+_KEYS = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+
+
+class _Req(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class GenerationRequest(_Req):
+    task: Task
+    engine: Literal["acestep", "arranger"] | None = None
+    prompt: str = Field("", max_length=2000)
+    lyrics: str = Field("", max_length=6000)
+    vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
+    instrument: str | None = Field(None, pattern=r"^[a-z]{3,12}$")
+    vocal_kind: Literal["lead", "backing"] = "lead"
+    source_id: str | None = Field(None, pattern=r"^src_[0-9a-f]{12}$")
+    reference_source_id: str | None = Field(None, pattern=r"^src_[0-9a-f]{12}$")
+    duration_s: float = Field(30.0, ge=5.0, le=480.0)
+    fidelity: float = Field(0.8, ge=0.1, le=1.0)
+    seed: int | None = Field(None, ge=0, le=2**31 - 1)
+    backend: Literal["auto", "vulkan", "cpu"] = "auto"
+
+
+class LyricsRequest(_Req):
+    prompt: str = Field(min_length=3, max_length=2000)
+    vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
+    backend: Literal["auto", "vulkan", "cpu"] = "auto"
+
+
+class LyricsText(_Req):
+    text: str = Field(max_length=20000)
+
+
+class AcceptRequest(_Req):
+    at: int | None = Field(None, ge=0)
+    track_name: str | None = Field(None, min_length=1, max_length=120)
+
+
+class EngineInfo(BaseModel):
+    id: str
+    name: str
+    kind: str
+    available: bool
+    reason: str | None
+    license: str
+    version: str
+    device: str
+
+
+class GenerationCapability(BaseModel):
+    id: Literal["music", "instrument", "vocals", "lyrics", "transform", "reference", "separation"]
+    label: str
+    available: bool
+    engines: list[str]
+    reason: str | None
+    detail: str
+
+
+class InstrumentOut(BaseModel):
+    id: str
+    label: str
+
+
+class GenerationCapabilities(BaseModel):
+    engines: list[EngineInfo]
+    capabilities: list[GenerationCapability]
+    instruments: list[InstrumentOut]
+    default_backend: Literal["vulkan", "cpu"]
+
+
+class GenerationJob(BaseModel):
+    id: str
+    kind: Literal["generate_audio", "write_lyrics"]
+    state: str
+    progress: float
+    message: str | None
+    error: str | None
+    task: str
+    engine: str
+    title: str
+    run_id: str | None
+    backend: str
+    estimate_s: float | None
+    created_at: float
+    started_at: float | None
+    finished_at: float | None
+    take: dict[str, Any] | None = None
+    lyrics: dict[str, Any] | None = None
+
+
+class Generations(BaseModel):
+    takes: list[dict[str, Any]]
+    jobs: list[GenerationJob]
+
+
+class Estimate(BaseModel):
+    seconds: float
+    backend: str
+    basis: Literal["measured", "default"]
+
+
+def _take_meta(folder: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads((folder / generation_job.TAKE_META).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not (folder / generation_job.TAKE_AUDIO).is_file():
+        return None
+    return data
+
+
+def build_generation_router(state: EngineState) -> APIRouter:
+    api = APIRouter()
+    svc = state.project
+    paths = runtime.Paths(state.settings.data_dir)
+    estimates: dict[str, float] = {}
+
+    def default_backend() -> Literal["vulkan", "cpu"]:
+        result = state.detection_snapshot().get("result") or {}
+        vulkan = (result.get("backends") or {}).get("vulkan") or {}
+        return "vulkan" if vulkan.get("state") == "available" else "cpu"
+
+    def backend_for(requested: str) -> Literal["vulkan", "cpu"]:
+        if requested == "cpu":
+            return "cpu"
+        if requested == "vulkan" and default_backend() != "vulkan":
+            raise ProjectError("No Vulkan GPU was detected; choose CPU")
+        return default_backend()
+
+    def timing_key(task: str, engine: str, backend: str, reference: bool = False) -> str:
+        if engine == "arranger":
+            return "arranger:cpu"
+        variant = "base" if task in ("instrument", "vocals") else "turbo"
+        return f"{variant}:{backend}"
+
+    def view(snap: dict[str, Any]) -> GenerationJob:
+        p = snap["params"]
+        result = snap.get("result") or {}
+        lyrics = snap["kind"] == "write_lyrics"
+        return GenerationJob(
+            id=snap["id"],
+            kind=snap["kind"],
+            state=snap["state"],
+            progress=snap["progress"],
+            message=snap["message"],
+            error=snap["error"],
+            task="lyrics" if lyrics else p["task"],
+            engine="acestep" if lyrics else p["engine"],
+            title="Lyrics" if lyrics else p.get("title", ""),
+            run_id=None if lyrics else p["run_id"],
+            backend=p.get("backend", "cpu"),
+            estimate_s=estimates.get(snap["id"]),
+            created_at=snap["created_at"],
+            started_at=snap["started_at"],
+            finished_at=snap["finished_at"],
+            take=result.get("take") if snap["state"] == "succeeded" and not lyrics else None,
+            lyrics=result if snap["state"] == "succeeded" and lyrics else None,
+        )
+
+    def generation_jobs(root: Path | None) -> list[GenerationJob]:
+        out = []
+        for snap in state.jobs.list():
+            if snap["kind"] not in GENERATION_KINDS:
+                continue
+            if snap["kind"] == "generate_audio" and (
+                root is None or Path(snap["params"]["project_dir"]).resolve() != root
+            ):
+                continue
+            out.append(view(snap))
+        return out
+
+    def analysis_of(root: Path, project: Project, source: Source) -> Any | None:
+        """The newest analysis of a source with the user's corrections applied, if any."""
+        folder = root / layout.ANALYSIS_RESULTS / source.id
+        try:
+            files = sorted(folder.glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+        except OSError:
+            return None
+        for file in files:
+            try:
+                result = AnalysisResult.model_validate_json(file.read_bytes())
+            except (OSError, ValidationError):
+                continue
+            if source.media is not None and result.media_sha256 != source.media.pcm_sha256:
+                continue
+            return effective(result, project.analysis.get(source.id, AnalysisCorrections()))
+        return None
+
+    # --- capabilities -----------------------------------------------------------------------
+
+    @api.get("/generation/capabilities", response_model=GenerationCapabilities, tags=["generation"])
+    def capabilities() -> GenerationCapabilities:
+        device = default_backend()
+        turbo = runtime.acestep_problem(paths)
+        base = runtime.acestep_problem(paths, need_base=True)
+        lm = runtime.acestep_problem(paths, need_lm=True)
+        arr = runtime.arranger_problem(paths)
+        engines = [
+            EngineInfo(
+                id="acestep",
+                name="ACE-Step 1.5",
+                kind="generative audio model, run locally by acestep.cpp",
+                available=turbo is None,
+                reason=turbo,
+                license=runtime.ACESTEP_LICENSE,
+                version=f"acestep.cpp {runtime.ACESTEP_COMMIT[:7]}, Q8 weights",
+                device="GPU (Vulkan)" if device == "vulkan" else "CPU",
+            ),
+            EngineInfo(
+                id="arranger",
+                name="Arranger + FluidSynth",
+                kind="notes written from the analysis (beats, chords, key), played by a "
+                "SoundFont; not a neural model",
+                available=arr is None,
+                reason=arr,
+                license=f"FluidSynth LGPL-2.1; {runtime.SOUNDFONT_LICENSE}",
+                version=f"FluidSynth {runtime.FLUIDSYNTH_VERSION}, {runtime.SOUNDFONT}",
+                device="CPU",
+            ),
+        ]
+
+        def cap(
+            cid: Any, label: str, problems: dict[str, str | None], detail: str
+        ) -> GenerationCapability:
+            usable = [e for e, problem in problems.items() if problem is None]
+            return GenerationCapability(
+                id=cid,
+                label=label,
+                available=bool(usable),
+                engines=usable,
+                reason=None if usable else "; ".join(p for p in problems.values() if p),
+                detail=detail,
+            )
+
+        caps = [
+            cap(
+                "music",
+                "Generate music from a description",
+                {"acestep": turbo},
+                "ACE-Step writes new stereo audio from the description, with sung lyrics "
+                "when lyrics are given.",
+            ),
+            cap(
+                "instrument",
+                "Generate or add instruments",
+                {"acestep": base, "arranger": arr},
+                "ACE-Step generates a new stem while listening to the recording; the arranger "
+                "writes notes on the recording's analysed beats and chords.",
+            ),
+            cap(
+                "vocals",
+                "Generate vocals",
+                {"acestep": base},
+                "ACE-Step sings the lyrics as a separate stem over the recording (lead or "
+                "background). It cannot keep or copy a particular singer's voice.",
+            ),
+            cap(
+                "lyrics",
+                "Write lyrics",
+                {"acestep": lm},
+                "ACE-Step's language model writes verses and choruses from a description.",
+            ),
+            cap(
+                "transform",
+                "Transform genre",
+                {"acestep": turbo},
+                "ACE-Step regenerates the recording in the described style; fidelity sets "
+                "how many of its steps follow the original.",
+            ),
+            cap(
+                "reference",
+                "Follow a reference recording",
+                {"acestep": turbo},
+                "New music is generated conditioned on the reference audio itself.",
+            ),
+            GenerationCapability(
+                id="separation",
+                label="Separate stems for editing",
+                available=False,
+                engines=[],
+                reason=SEPARATION_BLOCKER,
+                detail="Blocked on licensing, not on technology.",
+            ),
+        ]
+        return GenerationCapabilities(
+            engines=engines,
+            capabilities=caps,
+            instruments=[
+                InstrumentOut(id=k, label=str(v["label"])) for k, v in arranger.INSTRUMENTS.items()
+            ],
+            default_backend=device,
+        )
+
+    @api.get("/generation/estimate", response_model=Estimate, tags=["generation"])
+    def estimate(
+        task: Task,
+        seconds: float,
+        engine: Literal["acestep", "arranger"] = "acestep",
+        backend: Literal["auto", "vulkan", "cpu"] = "auto",
+    ) -> Estimate:
+        dev = "cpu" if engine == "arranger" else backend_for(backend)
+        key = timing_key(task, engine, dev)
+        return Estimate(
+            seconds=runtime.estimate_seconds(paths, key, max(1.0, seconds)),
+            backend=dev,
+            basis="measured" if key in runtime.read_timings(paths) else "default",
+        )
+
+    # --- generations ------------------------------------------------------------------------
+
+    @api.post(
+        "/project/generations", response_model=GenerationJob, status_code=202, tags=["generation"]
+    )
+    def start(req: GenerationRequest) -> GenerationJob:
+        root = svc.root()
+        engine = req.engine or "acestep"
+        if req.task != "instrument" and engine == "arranger":
+            raise ProjectError("The arranger only writes instrument parts")
+        problem = (
+            runtime.arranger_problem(paths)
+            if engine == "arranger"
+            else runtime.acestep_problem(paths, need_base=req.task in ("instrument", "vocals"))
+        )
+        if problem is not None:
+            raise ConflictError(problem)
+        backend = "cpu" if engine == "arranger" else backend_for(req.backend)
+        run_id = uuid.uuid4().hex
+        params: dict[str, Any] = {
+            "project_dir": str(root),
+            "data_dir": str(state.settings.data_dir),
+            "run_id": run_id,
+            "task": req.task,
+            "engine": engine,
+            "backend": backend,
+            "prompt": req.prompt.strip(),
+            "lyrics": req.lyrics.strip(),
+            "vocal_language": req.vocal_language,
+            "fidelity": req.fidelity,
+            "seed": req.seed if req.seed is not None else secrets.randbelow(2**31),
+        }
+
+        def source_of(source_id: str, what: str) -> tuple[Source, Any | None, int]:
+            def get(r: Path, p: Project) -> tuple[Source, Any | None, int]:
+                try:
+                    s = p.source(source_id)
+                except KeyError:
+                    raise ProjectNotFoundError(f"The {what} is not in this project") from None
+                if s.media is None or not (r / s.media.path).is_file():
+                    raise ConflictError(f"The {what}'s working copy is missing; rebuild it first")
+                return s.model_copy(deep=True), analysis_of(r, p, s), p.sample_rate
+
+            return svc.read(get)
+
+        rate = svc.view_required().sample_rate
+        params["sample_rate"] = rate
+        audio_seconds = req.duration_s
+        label = ""
+
+        def hints(analysis: Any | None) -> None:
+            if analysis is None:
+                return
+            if 30 <= analysis.bpm <= 300:
+                params["bpm"] = round(analysis.bpm)
+            if analysis.key is not None:
+                params["keyscale"] = f"{_KEYS[analysis.key.tonic]} {analysis.key.mode}"
+            if analysis.meter and 2 <= analysis.meter <= 9:
+                params["timesignature"] = str(analysis.meter)
+
+        if req.task == "music":
+            params["duration_s"] = req.duration_s
+            label = "Music"
+            if req.prompt.strip() == "":
+                raise ProjectError("Describe the music to generate")
+            if req.reference_source_id:
+                ref, analysis, _ = source_of(req.reference_source_id, "reference")
+                assert ref.media is not None
+                params["reference_source_id"] = ref.id
+                params["reference_media_path"] = ref.media.path
+                audio_seconds = min(req.duration_s, ref.media.frames / rate)
+                params["duration_s"] = max(5.0, audio_seconds)
+                hints(analysis)
+                label = "Music after a reference"
+        else:
+            if not req.source_id:
+                raise ProjectError("Choose the recording to work on")
+            src, analysis, _ = source_of(req.source_id, "recording")
+            assert src.media is not None
+            audio_seconds = src.media.frames / rate
+            if engine == "acestep" and audio_seconds > generation_job.MAX_ACESTEP_SECONDS:
+                raise ProjectError(
+                    f"The recording is {audio_seconds / 60:.1f} minutes long; ACE-Step handles "
+                    f"up to {generation_job.MAX_ACESTEP_SECONDS / 60:.0f} minutes at once"
+                )
+            params.update(
+                {
+                    "source_id": src.id,
+                    "media_path": src.media.path,
+                    "source_frames": src.media.frames,
+                    "source_rms": src.media.rms,
+                }
+            )
+            hints(analysis)
+            if req.task == "instrument":
+                if req.instrument not in arranger.INSTRUMENTS:
+                    raise ProjectError("Choose an instrument")
+                params["instrument"] = req.instrument
+                label = str(arranger.INSTRUMENTS[req.instrument]["label"])
+                if engine == "arranger":
+                    if analysis is None:
+                        raise ConflictError(
+                            "Analyze this recording first: the arranger writes the part from "
+                            "its beats, chords and key"
+                        )
+                    context = {
+                        "sample_rate": rate,
+                        "frames": src.media.frames,
+                        "bpm": analysis.bpm,
+                        "meter": analysis.meter,
+                        "beats": analysis.beats,
+                        "downbeats": analysis.downbeats,
+                        "chords": [
+                            {"start": c.start, "end": c.end, "root": c.root, "quality": c.quality}
+                            for c in analysis.chords
+                        ],
+                        "key_tonic": analysis.key.tonic if analysis.key else None,
+                        "key_mode": analysis.key.mode if analysis.key else None,
+                    }
+                    folder = generation_job.take_dir(root, run_id)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    (folder / "context.json").write_text(json.dumps(context), "utf-8")
+                    params["context_path"] = f"{generation_job.GENERATED}/{run_id}/context.json"
+            elif req.task == "vocals":
+                if not req.lyrics.strip():
+                    raise ProjectError("Write or generate the lyrics to sing first")
+                params["vocal_kind"] = req.vocal_kind
+                label = "Background vocals" if req.vocal_kind == "backing" else "Lead vocals"
+            else:
+                if not req.prompt.strip():
+                    raise ProjectError("Describe the genre or style to transform into")
+                label = "Transformed: " + req.prompt.strip()[:40]
+        params["title"] = f"{label} ({'arranger' if engine == 'arranger' else 'ACE-Step'})"
+        try:
+            job = state.jobs.submit("generate_audio", params)
+        except JobRejectedError as exc:
+            shutil.rmtree(generation_job.take_dir(root, run_id), ignore_errors=True)
+            raise ConflictError(str(exc)) from exc
+        estimates[job.id] = runtime.estimate_seconds(
+            paths, timing_key(req.task, engine, backend), audio_seconds
+        )
+        return view(job.snapshot())
+
+    @api.get("/project/generations", response_model=Generations, tags=["generation"])
+    def list_generations() -> Generations:
+        root = svc.root()
+        takes = []
+        folder = root / generation_job.GENERATED
+        if folder.is_dir():
+            for child in folder.iterdir():
+                meta = _take_meta(child) if child.is_dir() else None
+                if meta is not None:
+                    takes.append(meta)
+        takes.sort(key=lambda t: str(t.get("created_at", "")), reverse=True)
+        return Generations(takes=takes, jobs=generation_jobs(root))
+
+    def take_folder(run_id: str) -> tuple[Path, dict[str, Any]]:
+        if len(run_id) != 32 or any(c not in "0123456789abcdef" for c in run_id):
+            raise ProjectNotFoundError("Take not found")
+        folder = generation_job.take_dir(svc.root(), run_id)
+        meta = _take_meta(folder)
+        if meta is None:
+            raise ProjectNotFoundError("Take not found")
+        return folder, meta
+
+    @api.get("/project/generations/{run_id}/audio", tags=["generation"])
+    def take_audio(run_id: str) -> FileResponse:
+        folder, _ = take_folder(run_id)
+        return FileResponse(
+            folder / generation_job.TAKE_AUDIO,
+            media_type="audio/wav",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @api.post(
+        "/project/generations/{run_id}/accept",
+        response_model=schemas.JobOut,
+        status_code=202,
+        tags=["generation"],
+    )
+    def accept(run_id: str, req: AcceptRequest | None = None) -> dict[str, Any]:
+        """Import the take as a source on its own track (an `import_audio` job)."""
+        folder, meta = take_folder(run_id)
+        root = svc.root()
+        at = req.at if req is not None and req.at is not None else None
+        if at is None:
+            parent = meta.get("source_id")
+
+            def where(_: Path, p: Project) -> int:
+                starts = [
+                    c.timeline_start - c.source_in
+                    for c in p.clips
+                    if c.source_id == parent and c.timeline_start >= c.source_in
+                ]
+                return min(starts) if starts and meta.get("task") != "music" else 0
+
+            at = svc.read(where)
+        title = str((req.track_name if req is not None else None) or meta.get("title") or "Take")
+        dest = svc.new_incoming_path(".wav")
+        shutil.copyfile(folder / generation_job.TAKE_AUDIO, dest)
+        keep = (
+            "id",
+            "task",
+            "engine",
+            "model",
+            "prompt",
+            "instrument",
+            "vocal_kind",
+            "fidelity",
+            "fidelity_mapping",
+            "seed",
+            "device",
+            "source_id",
+            "reference_source_id",
+            "measurements",
+            "similarity_to_source",
+            "created_at",
+            "notes",
+        )
+        try:
+            job = state.jobs.submit(
+                "import_audio",
+                {
+                    "project_dir": str(root),
+                    "incoming_path": str(dest),
+                    "original_name": f"{layout.safe_stem(title, 'take')}.wav",
+                    "sample_rate": svc.view_required().sample_rate,
+                    "channels": "keep",
+                    "origin": "generated",
+                    "generation": {k: meta[k] for k in keep if k in meta},
+                    "place_at": at,
+                    "track_name": title[:120],
+                },
+            )
+        except JobRejectedError as exc:
+            dest.unlink(missing_ok=True)
+            raise ConflictError(str(exc)) from exc
+        meta["accepted_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        (folder / generation_job.TAKE_META).write_text(json.dumps(meta, indent=1), "utf-8")
+        return job.snapshot()
+
+    @api.delete("/project/generations/{run_id}", status_code=204, tags=["generation"])
+    def discard(run_id: str) -> None:
+        folder, _ = take_folder(run_id)
+        shutil.rmtree(folder, ignore_errors=True)
+
+    @api.get("/generation/jobs/{job_id}", response_model=GenerationJob, tags=["generation"])
+    def job_status(job_id: str) -> GenerationJob:
+        try:
+            snap = state.jobs.get(job_id)
+        except JobNotFoundError:
+            raise ProjectNotFoundError("Job not found") from None
+        if snap["kind"] not in GENERATION_KINDS:
+            raise ProjectNotFoundError("Job not found")
+        return view(snap)
+
+    @api.post("/generation/jobs/{job_id}/cancel", response_model=GenerationJob, tags=["generation"])
+    def cancel(job_id: str) -> GenerationJob:
+        job_status(job_id)
+        return view(state.jobs.cancel(job_id))
+
+    # --- lyrics -----------------------------------------------------------------------------
+
+    @api.post(
+        "/generation/lyrics", response_model=GenerationJob, status_code=202, tags=["generation"]
+    )
+    def write_lyrics(req: LyricsRequest) -> GenerationJob:
+        problem = runtime.acestep_problem(paths, need_lm=True)
+        if problem is not None:
+            raise ConflictError(problem)
+        backend = backend_for(req.backend)
+        work = state.settings.data_dir / "work" / f"lyrics-{uuid.uuid4().hex}"
+        try:
+            job = state.jobs.submit(
+                "write_lyrics",
+                {
+                    "data_dir": str(state.settings.data_dir),
+                    "work_dir": str(work),
+                    "prompt": req.prompt.strip(),
+                    "vocal_language": req.vocal_language,
+                    "backend": backend,
+                },
+            )
+        except JobRejectedError as exc:
+            raise ConflictError(str(exc)) from exc
+        estimates[job.id] = runtime.estimate_seconds(paths, f"lm:{backend}", 60.0)
+        return view(job.snapshot())
+
+    @api.put("/project/lyrics", response_model=ProjectView, tags=["generation"])
+    def save_lyrics(req: LyricsText) -> ProjectView:
+        return svc.set_lyrics(req.text)
+
+    return api
