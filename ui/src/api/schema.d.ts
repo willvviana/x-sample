@@ -1095,10 +1095,48 @@ export interface paths {
     put?: never;
     /**
      * Execute
-     * @description Run a plan the user confirmed (minus the steps they unticked). Edits are one change
-     *     and one undo step; generation and export start jobs exactly like the Editor's buttons.
+     * @description Run a plan the user confirmed (minus the steps they unticked), step by step: edits
+     *     as one change each group (one undo step), generation with a wait and a check of the
+     *     take, export and save where they are. Poll /assistant/runs/{id}.
      */
     post: operations["execute_api_assistant_execute_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/assistant/runs/{run_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Run Status */
+    get: operations["run_status_api_assistant_runs__run_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/assistant/runs/{run_id}/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Run Cancel
+     * @description Stop after the current step; a job the run is waiting for is cancelled.
+     */
+    post: operations["run_cancel_api_assistant_runs__run_id__cancel_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -2214,16 +2252,6 @@ export interface components {
        */
       basis: "measured" | "default";
     };
-    /** ExecuteOut */
-    ExecuteOut: {
-      report: components["schemas"]["Report"] | null;
-      /** Saved */
-      saved: boolean;
-      /** Jobs */
-      jobs: components["schemas"]["StartedJob"][];
-      /** Project */
-      project: unknown;
-    };
     /** ExecuteRequest */
     ExecuteRequest: {
       /** Plan Id */
@@ -3018,6 +3046,15 @@ export interface components {
       request?: {
         [key: string]: unknown;
       } | null;
+      /**
+       * Accept
+       * @default false
+       */
+      accept: boolean;
+      /** Deferred */
+      deferred?: {
+        [key: string]: unknown;
+      } | null;
     };
     /** ProbeRecord */
     ProbeRecord: {
@@ -3425,6 +3462,27 @@ export interface components {
       /** Steps */
       steps: components["schemas"]["StepIn"][];
     };
+    /** RunStatus */
+    RunStatus: {
+      /** Id */
+      id: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "running" | "done" | "failed" | "cancelled";
+      /** Steps */
+      steps: components["schemas"]["StepStatus"][];
+      /**
+       * Message
+       * @default
+       */
+      message: string;
+      /** Revision Before */
+      revision_before: number;
+      /** Revision After */
+      revision_after: number;
+    };
     /**
      * Sample
      * @description A named slice of a source (non-destructive); exported or placed on a track on demand.
@@ -3717,20 +3775,6 @@ export interface components {
        */
       linked: boolean;
     };
-    /** StartedJob */
-    StartedJob: {
-      /**
-       * Kind
-       * @enum {string}
-       */
-      kind: "revise" | "export";
-      /** Summary */
-      summary: string;
-      /** Job Id */
-      job_id: string | null;
-      /** Error */
-      error?: string | null;
-    };
     /** StemIntegrityOut */
     StemIntegrityOut: {
       /**
@@ -3859,6 +3903,30 @@ export interface components {
       status: "done" | "failed" | "rolled_back" | "not_run";
       /** Detail */
       detail: string;
+    };
+    /** StepStatus */
+    StepStatus: {
+      /** Index */
+      index: number;
+      /** Summary */
+      summary: string;
+      /** Kind */
+      kind: string;
+      /**
+       * State
+       * @default pending
+       * @enum {string}
+       */
+      state: "pending" | "running" | "done" | "failed" | "cancelled" | "skipped";
+      /**
+       * Detail
+       * @default
+       */
+      detail: string;
+      /** Job Id */
+      job_id?: string | null;
+      /** Take Id */
+      take_id?: string | null;
     };
     /** StructureOut */
     StructureOut: {
@@ -6295,7 +6363,69 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ExecuteOut"];
+          "application/json": components["schemas"]["RunStatus"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_status_api_assistant_runs__run_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RunStatus"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  run_cancel_api_assistant_runs__run_id__cancel_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RunStatus"];
         };
       };
       /** @description Validation Error */

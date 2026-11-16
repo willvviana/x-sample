@@ -988,6 +988,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
         (folder / generation_job.TAKE_META).write_text(json.dumps(meta, indent=1), "utf-8")
         return job.snapshot()
 
+    state.actions["accept"] = accept
+
     @api.delete("/project/generations/{run_id}", status_code=204, tags=["generation"])
     def discard(run_id: str) -> None:
         folder, _ = take_folder(run_id)

@@ -170,6 +170,11 @@ class ProjectService:
             self._recovered = False
             return result
 
+    def undo_depth(self) -> int:
+        """How many changes can be undone (to tell which of them a sequence of edits made)."""
+        with self._lock:
+            return len(self._undo.undo)
+
     def undo(self) -> ProjectView:
         return self._step("undo")
 

@@ -13,10 +13,8 @@ from typing import TYPE_CHECKING, Any, Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
 
-from xsample.api import schemas
-from xsample.assistant import grammar, intent, llm, planner, tools
+from xsample.assistant import grammar, intent, llm, orchestrator, planner, tools
 from xsample.jobs.manager import JobNotFoundError, JobRejectedError
-from xsample.project import ops
 from xsample.project.store import ConflictError, ProjectError, ProjectNotFoundError
 
 if TYPE_CHECKING:
@@ -71,20 +69,6 @@ class AskOut(BaseModel):
 class ExecuteRequest(_Req):
     plan_id: str = Field(min_length=1, max_length=64)
     skip: list[int] = Field(default_factory=list, max_length=64)
-
-
-class StartedJob(BaseModel):
-    kind: Literal["revise", "export"]
-    summary: str
-    job_id: str | None
-    error: str | None = None
-
-
-class ExecuteOut(BaseModel):
-    report: tools.Report | None
-    saved: bool
-    jobs: list[StartedJob]
-    project: Any
 
 
 class ModelOut(BaseModel):
@@ -244,52 +228,73 @@ def build_assistant_router(state: EngineState) -> APIRouter:
         out.notes = list(result.get("notes") or [])
         return out
 
-    @api.post("/assistant/execute", response_model=ExecuteOut, tags=["assistant"])
-    def execute(req: ExecuteRequest) -> ExecuteOut:
-        """Run a plan the user confirmed (minus the steps they unticked). Edits are one change
-        and one undo step; generation and export start jobs exactly like the Editor's buttons."""
+    runs: OrderedDict[str, orchestrator.Run] = OrderedDict()
+
+    def _engine() -> orchestrator.Engine:
+        span = 1
+        with lock:
+            last = next(reversed(runs.values()), None)
+        if (
+            last is not None
+            and last.state != "running"
+            and last.depth_after == svc.undo_depth()
+            and last.revision_after == svc.view_required().revision
+        ):
+            span = max(1, last.depth_after - last.depth_before)
+        return orchestrator.Engine(
+            svc=svc,
+            jobs=state.jobs,
+            actions=state.actions,
+            compositions=_compositions,
+            undo_span=span,
+        )
+
+    @api.post("/assistant/execute", response_model=orchestrator.RunStatus, tags=["assistant"])
+    def execute(req: ExecuteRequest) -> orchestrator.RunStatus:
+        """Run a plan the user confirmed (minus the steps they unticked), step by step: edits
+        as one change each group (one undo step), generation with a wait and a check of the
+        take, export and save where they are. Poll /assistant/runs/{id}."""
         with lock:
             stored = plans.get(req.plan_id)
+            busy = [r for r in runs.values() if r.state == "running"]
         if stored is None:
             raise ProjectNotFoundError("That plan is no longer available; ask again")
         if stored["root"] != str(svc.root()):
             raise ConflictError("That plan was made for another project")
         if stored.get("executed"):
             raise ConflictError("That plan has already been run")
+        if busy:
+            raise ConflictError("Another plan is still running; wait for it or cancel it")
         plan: planner.ModelPlan = stored["plan"]
-        steps = [s for i, s in enumerate(plan.steps) if i not in set(req.skip)]
-        if not steps:
+        if not [i for i in range(len(plan.steps)) if i not in set(req.skip)]:
             raise ProjectError("Nothing to run: every step was left out")
         stored["executed"] = True
-        edits = [s.edit for s in steps if s.edit is not None]
-        report = tools.execute(svc, edits) if edits else None
-        if report is not None and report.status == "failed":
-            return ExecuteOut(report=report, saved=False, jobs=[], project=report.project)
-        started: list[StartedJob] = []
-        for s in steps:
-            if s.kind not in ("revise", "export") or s.request is None:
-                continue
-            kind: Literal["revise", "export"] = "revise" if s.kind == "revise" else "export"
-            try:
-                if kind == "export":
-                    body = dict(s.request)
-                    body["end"] = svc.read(lambda _r, p: ops.timeline_length(p))
-                    snap = state.actions["export"](schemas.ExportRequest.model_validate(body))
-                    started.append(StartedJob(kind=kind, summary=s.summary, job_id=snap["id"]))
-                else:
-                    from xsample.api.routes_generation import RevisionRequest
+        run = orchestrator.start(_engine(), plan, set(req.skip))
+        with lock:
+            runs[run.id] = run
+            while len(runs) > 16:
+                runs.popitem(last=False)
+        return run.status()
 
-                    job = state.actions["revise"](RevisionRequest.model_validate(s.request))
-                    started.append(StartedJob(kind=kind, summary=s.summary, job_id=job.id))
-            except (ProjectError, KeyError, ValueError) as exc:
-                started.append(StartedJob(kind=kind, summary=s.summary, job_id=None,
-                                          error=str(exc)))  # fmt: skip
-        saved = False
-        if any(s.kind == "save" for s in steps):
-            svc.save()
-            saved = True
-        return ExecuteOut(report=report, saved=saved, jobs=started,
-                          project=svc.view_required())  # fmt: skip
+    @api.get("/assistant/runs/{run_id}", response_model=orchestrator.RunStatus, tags=["assistant"])
+    def run_status(run_id: str) -> orchestrator.RunStatus:
+        with lock:
+            run = runs.get(run_id)
+        if run is None:
+            raise ProjectNotFoundError("That run is not known (the engine may have restarted)")
+        return run.status()
+
+    @api.post(
+        "/assistant/runs/{run_id}/cancel", response_model=orchestrator.RunStatus, tags=["assistant"]
+    )
+    def run_cancel(run_id: str) -> orchestrator.RunStatus:
+        """Stop after the current step; a job the run is waiting for is cancelled."""
+        with lock:
+            run = runs.get(run_id)
+        if run is None:
+            raise ProjectNotFoundError("That run is not known")
+        run.cancel.set()
+        return run.status()
 
     @api.post("/assistant/run", response_model=tools.Report, tags=["assistant"])
     def run(req: RunRequest) -> tools.Report:

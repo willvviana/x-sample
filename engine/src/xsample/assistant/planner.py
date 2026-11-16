@@ -102,7 +102,10 @@ ACTIONS_HELP: dict[str, str] = {
 
 def schema(p: Project, ctx: Context) -> dict[str, Any]:
     """The JSON schema the model's output must follow, for this project."""
-    names = sorted({t.name for t in p.tracks}) or ["(no tracks)"]
+    # Tracks that exist, and the tracks a generation step of the plan can create, so a plan
+    # can make a part and then edit it.
+    future = {composer.INSTRUMENTS[i]["label"] for c in ctx.compositions for i in c.available}
+    names = sorted({t.name for t in p.tracks} | {str(n) for n in future}) or ["(no tracks)"]
     track = {"enum": names}
     track_or_all = {"enum": [*names, "all"]}
     sections = sorted({s["name"] for c in ctx.compositions for s in c.sections}) or ["(none)"]
@@ -271,8 +274,9 @@ Rules:
   "chorus", "verse", "drop") is matched by role: chorus or drop = Climax (or the Main theme
   when there is no Climax), verse = Main theme, bridge = Development. Never use "Final
   chord" unless the user asks for the last chord. Say in "reply" which section you used.
-- Generation actions (regenerate_part, replace_instrument, add_instrument) make a take the
-  user listens to before it replaces anything.
+- Generation actions (regenerate_part, replace_instrument, add_instrument) make a take. A
+  plan may then edit the new part by its track name (an added flute is the track "Flute"):
+  put those actions after the generation action.
 - To switch one effect off, set its amount to 0 with set_effects; effects_off only when the
   user asks for every effect of a track to be off.
 - "reply" is one or two short sentences saying what you will do (nothing has happened yet:
@@ -347,6 +351,10 @@ class PlannedStep(BaseModel):
     consequential: bool = False
     edit: tools.StepIn | None = None
     request: dict[str, Any] | None = None  # for revise and export: the request body
+    # A generation step that later steps depend on: its take is checked and accepted.
+    accept: bool = False
+    # An edit of a track an earlier step of the plan creates: resolved when the run gets there.
+    deferred: dict[str, Any] | None = None
 
 
 class ModelPlan(BaseModel):
@@ -675,12 +683,37 @@ def resolve(p: Project, data: dict[str, Any], ctx: Context, interpreter: str) ->
     problems: list[str] = []
     if not isinstance(proposed, list):
         proposed = []
+    made: dict[str, PlannedStep] = {}  # track name a generation step will create -> that step
+    existing = {t.name for t in p.tracks}
     for n, action in enumerate(proposed[:MAX_ACTIONS], start=1):
         if not isinstance(action, dict):
             problems.append(f"Action {n} was not understood")
             continue
+        name = action.get("track")
+        if isinstance(name, str) and name not in existing and name in made:
+            maker = made[name]
+            if not maker.accept:
+                maker.accept = True
+                maker.summary = (
+                    maker.summary.replace(" (a take to listen to and accept)", "").replace(
+                        " (a take to accept)", ""
+                    )
+                    + ", check it and add it to the project"
+                )
+            words = ", ".join(f"{k} {v}" for k, v in action.items() if k not in ("action", "track"))
+            steps.append(PlannedStep(
+                action=str(action.get("action")), kind="edit", deferred=dict(action),
+                summary=f"{action.get('action')} on '{name}' once it is in the project"
+                + (f" ({words})" if words else ""),
+            ))  # fmt: skip
+            continue
         try:
-            steps += _resolve_one(p, ctx, action)
+            new = _resolve_one(p, ctx, action)
+            steps += new
+            for step in new:
+                if step.kind == "revise" and step.request and step.request.get("instrument"):
+                    label = composer.INSTRUMENTS[str(step.request["instrument"])]["label"]
+                    made[str(label)] = step
         except _Refused as exc:
             problems.append(f"{action.get('action', 'Action')}: {exc}")
         except (KeyError, TypeError, ValueError) as exc:

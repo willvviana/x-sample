@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type {
   AssistantAsk,
   AssistantCapabilities,
-  AssistantExecution,
+  AssistantRun,
   EngineClient,
 } from "../api/client";
 
@@ -15,8 +15,17 @@ interface Props {
   onChanged: () => void;
 }
 
+const RUN_STATE: Record<string, string> = {
+  pending: "Waiting",
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  skipped: "Not run",
+};
+
 const KIND_NOTE: Record<string, string> = {
-  revise: "makes a take to listen to and accept",
+  revise: "generation: waits for it and checks the result",
   export: "starts an export",
   save: "saves the project",
 };
@@ -31,7 +40,7 @@ export function ModelAssistant({ client, playhead, selection, onChanged }: Props
   const [text, setText] = useState("");
   const [answer, setAnswer] = useState<AssistantAsk>();
   const [skip, setSkip] = useState<Set<number>>(new Set());
-  const [result, setResult] = useState<AssistantExecution>();
+  const [result, setResult] = useState<AssistantRun>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [backend, setBackend] = useState<"vulkan" | "cpu">("vulkan");
@@ -98,8 +107,23 @@ export function ModelAssistant({ client, playhead, selection, onChanged }: Props
     client.assistantExecute(answer.plan_id, [...skip]).then((r) => {
       setResult(r);
       setAnswer(undefined);
-      setBusy(false);
+      follow(r.id);
+    }, fail);
+  };
+
+  // A run goes on in the engine (generation can take a while): follow it until it ends.
+  const follow = (id: string) => {
+    client.assistantRunStatus(id).then((r) => {
+      if (!alive.current) return;
+      setResult(r);
       onChanged();
+      if (r.state === "running") {
+        window.setTimeout(() => {
+          follow(id);
+        }, 600);
+      } else {
+        setBusy(false);
+      }
     }, fail);
   };
 
@@ -226,36 +250,38 @@ export function ModelAssistant({ client, playhead, selection, onChanged }: Props
 
       {result && (
         <div
-          className={`notice ${result.report?.status === "failed" ? "bad" : "ok"}`}
+          className={`notice ${result.state === "done" ? "ok" : result.state === "running" ? "" : "bad"}`}
           role="status"
           data-testid="llm-result"
+          data-state={result.state}
         >
-          {result.report && (
-            <>
-              <p>
-                {result.report.status === "done"
-                  ? "Done (one undo step). The project now says:"
-                  : "Failed. Nothing was changed:"}
-              </p>
-              <ul>
-                {result.report.results.map((r, i) => (
-                  <li key={i}>
-                    {r.summary || r.tool}: {r.detail}
-                  </li>
-                ))}
-              </ul>
-            </>
+          <p>
+            {result.state === "running"
+              ? "Running the plan…"
+              : result.state === "done"
+                ? "Done. Each group of edits is one undo step."
+                : result.message}
+          </p>
+          <ol>
+            {result.steps.map((step) => (
+              <li key={step.index} data-testid="llm-run-step" data-state={step.state}>
+                <strong>{RUN_STATE[step.state] ?? step.state}</strong>: {step.summary}
+                {step.detail && <span className="muted"> ({step.detail})</span>}
+              </li>
+            ))}
+          </ol>
+          {result.state === "running" && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                client.cancelAssistantRun(result.id).then(setResult, fail);
+              }}
+              data-testid="llm-cancel"
+            >
+              Cancel the rest
+            </button>
           )}
-          {result.jobs.map((j, i) => (
-            <p key={i}>
-              {j.summary}:{" "}
-              {j.error ??
-                (j.kind === "revise"
-                  ? "started; the take appears in the AI studio's takes to accept or discard"
-                  : "started; the file appears under Exports")}
-            </p>
-          ))}
-          {result.saved && <p>Project saved.</p>}
         </div>
       )}
     </section>

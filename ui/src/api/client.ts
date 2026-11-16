@@ -38,7 +38,7 @@ export type AssistantCapabilities = components["schemas"]["Capabilities"];
 export type AssistantAsk = components["schemas"]["AskOut"];
 export type AssistantAskRequest = components["schemas"]["AskRequest"];
 export type AssistantModelPlan = components["schemas"]["ModelPlan"];
-export type AssistantExecution = components["schemas"]["ExecuteOut"];
+export type AssistantRun = components["schemas"]["RunStatus"];
 export type CompositionInfo = components["schemas"]["CompositionInfo"];
 export type RevisionRequest = components["schemas"]["RevisionRequest"];
 export type PlacementItem = components["schemas"]["PlacementItem"];
@@ -223,8 +223,14 @@ export class EngineClient {
     return this.request(`/api/assistant/ask/${encodeURIComponent(id)}`);
   }
   /** Run a plan the user confirmed, without the steps at the `skip` indexes. */
-  assistantExecute(planId: string, skip: number[]): Promise<AssistantExecution> {
+  assistantExecute(planId: string, skip: number[]): Promise<AssistantRun> {
     return this.post("/api/assistant/execute", { plan_id: planId, skip });
+  }
+  assistantRunStatus(id: string): Promise<AssistantRun> {
+    return this.request(`/api/assistant/runs/${encodeURIComponent(id)}`);
+  }
+  cancelAssistantRun(id: string): Promise<AssistantRun> {
+    return this.post(`/api/assistant/runs/${encodeURIComponent(id)}/cancel`);
   }
   compositions(): Promise<CompositionInfo[]> {
     return this.request("/api/project/compositions");

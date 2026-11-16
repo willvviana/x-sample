@@ -258,3 +258,74 @@ def test_one_instrument_is_regenerated_replaced_added_and_removed(
                     json={"source_id": part["piano"]["source_id"], "action": "add",
                           "instrument": "violin"})  # fmt: skip
     assert r.status_code in {409, 422} and "already" in r.json()["detail"]
+
+
+def test_a_confirmed_plan_generates_checks_accepts_and_then_edits_the_new_part(
+    studio: tuple[TestClient, Path],
+) -> None:
+    """Multi-step assistant run without the language model: the plan is what the model would
+    propose for "add a flute, pan it left and give it some reverb"."""
+    from xsample.assistant import orchestrator, planner
+
+    client, _root = studio
+    request = {"description": "calm", "duration_s": 30, "seed": 2,
+               "instruments": ["piano", "bass"]}  # fmt: skip
+    r = client.post("/api/project/compositions", headers=AUTH, json=request)
+    take = finished(client, r.json()["id"])["take"]
+    _accepted(client, take["id"], 2)
+    state = client.app.state.engine  # type: ignore[attr-defined]
+    comps = [
+        planner.Composition(composition_id=c["composition_id"], title=c["title"], key=c["key"],
+                            bpm=c["bpm"], sections=c["sections"], parts=c["parts"],
+                            available=c["instruments_available"])
+        for c in client.get("/api/project/compositions", headers=AUTH).json()
+    ]  # fmt: skip
+    data = {"reply": "", "actions": [
+        {"action": "add_instrument", "instrument": "flute"},
+        {"action": "set_pan", "track": "Flute", "pan": -40},
+        {"action": "set_effects", "track": "Flute", "reverb": 30},
+        {"action": "change_gain", "track": "Piano", "by_db": -3},
+    ]}  # fmt: skip
+    ctx = planner.Context(compositions=comps)
+    plan = state.project.read(lambda _r, p: planner.resolve(p, data, ctx, "test"))
+    assert plan.problems == [] and plan.steps[0].accept
+    assert [s.deferred is not None for s in plan.steps] == [False, True, True, False]
+    engine = orchestrator.Engine(svc=state.project, jobs=state.jobs, actions=state.actions,
+                                 compositions=lambda: comps)  # fmt: skip
+    run = orchestrator.start(engine, plan, set())
+    deadline = time.monotonic() + 300
+    while run.status().state == "running" and time.monotonic() < deadline:
+        time.sleep(0.3)
+    status = run.status()
+    assert status.state == "done", status
+    view = client.get("/api/project", headers=AUTH).json()
+    tracks = {t["name"]: t for t in view["tracks"]}
+    assert list(tracks) == ["Piano", "Bass", "Flute"]
+    assert tracks["Flute"]["pan"] == -0.4 and tracks["Flute"]["effects"]["reverb"]["mix"] == 0.3
+    assert abs(20 * np.log10(tracks["Piano"]["gain"]) + 3) < 1e-6
+    # "Undo that" after the run reverses the whole run (the part and the edits).
+    assert run.depth_after - run.depth_before == 2
+    undo = state.project.read(
+        lambda _r, p: planner.resolve(p, {"actions": [{"action": "undo"}]}, ctx, "test")
+    )
+    whole = orchestrator.Engine(svc=state.project, jobs=state.jobs, actions=state.actions,
+                                compositions=lambda: comps, undo_span=2)  # fmt: skip
+    back = orchestrator.start(whole, undo, set())
+    while back.status().state == "running":
+        time.sleep(0.1)
+    assert back.status().state == "done", back.status()
+    assert len(client.get("/api/project", headers=AUTH).json()["tracks"]) == 2
+
+    # Cancelling while the take is being made stops the run; nothing after it runs.
+    data = {"reply": "", "actions": [
+        {"action": "regenerate_part", "track": "Bass"},
+        {"action": "mute", "track": "Piano", "on": True},
+    ]}  # fmt: skip
+    plan = state.project.read(lambda _r, p: planner.resolve(p, data, ctx, "test"))
+    run = orchestrator.start(engine, plan, set())
+    run.cancel.set()
+    while run.status().state == "running":
+        time.sleep(0.2)
+    status = run.status()
+    assert status.state == "cancelled" and status.steps[1].state == "skipped", status
+    assert not client.get("/api/project", headers=AUTH).json()["tracks"][0]["muted"]

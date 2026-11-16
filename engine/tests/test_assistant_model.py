@@ -77,12 +77,20 @@ def ask(client: TestClient, text: str) -> dict[str, Any]:
 
 
 def execute(client: TestClient, answer: dict[str, Any]) -> dict[str, Any]:
+    """Run the plan and wait until the run ends; returns its final status."""
     r = client.post("/api/assistant/execute", headers=AUTH,
                     json={"plan_id": answer["plan_id"], "skip": []})  # fmt: skip
     assert r.status_code == 200, r.text
-    out: dict[str, Any] = r.json()
-    assert out["report"] is None or out["report"]["status"] == "done", out["report"]
-    return out
+    run: dict[str, Any] = r.json()
+    deadline = time.monotonic() + 600
+    while run["state"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.3)
+        run = client.get(f"/api/assistant/runs/{run['id']}", headers=AUTH).json()
+    assert run["state"] == "done", run
+    with (LOG / "exchanges.jsonl").open("a", encoding="utf-8") as log:
+        log.write(json.dumps({"run": [(s["summary"], s["state"], s["detail"])
+                                      for s in run["steps"]]}) + "\n")  # fmt: skip
+    return run
 
 
 def tracks(client: TestClient) -> dict[str, dict[str, Any]]:
@@ -143,9 +151,9 @@ def test_composition_requests_make_takes_that_replace_one_part(
     assert steps[0]["request"]["action"] == "replace"
     assert steps[0]["request"]["instrument"] == "cello"
     out = execute(client, answer)
-    job = finished(client, out["jobs"][0]["job_id"])
-    assert job["state"] == "succeeded", job
-    _accepted(client, job["take"]["id"], 4)
+    assert "listen to and accept" in out["steps"][0]["detail"]  # nothing depends on it
+    take_id = out["steps"][0]["take_id"]
+    _accepted(client, take_id, 4)
     assert list(tracks(client)) == ["Piano", "Violin", "Cello", "Drums"]
 
     answer = ask(client, "Write a new violin part, only in the chorus.")
@@ -164,10 +172,24 @@ def test_export_and_save_requests(piece: tuple[TestClient, Path]) -> None:
     kinds = sorted(s["kind"] for s in answer["plan"]["steps"])
     assert kinds == ["export", "save"], answer["plan"]
     out = execute(client, answer)
-    assert out["saved"]
-    job = wait_for_job(client, out["jobs"][0]["job_id"], AUTH, 300)
+    export = next(s for s in out["steps"] if s["job_id"])
+    job = wait_for_job(client, export["job_id"], AUTH, 300)
     assert job["state"] == "succeeded", job
     exports = client.get("/api/project", headers=AUTH).json()["exports"]
     assert exports[-1]["filename"].endswith(".mp3")
     lufs = job["result"]["loudness"]["integrated_lufs"]
     assert abs(lufs + 14) < 1.5, lufs
+
+
+def test_a_request_that_makes_a_part_and_then_edits_it_runs_in_order(
+    piece: tuple[TestClient, Path],
+) -> None:
+    client, _ = piece
+    answer = ask(client, "Add a flute, pan it a little to the right and give it some reverb.")
+    steps = answer["plan"]["steps"]
+    assert steps[0]["kind"] == "revise" and steps[0]["accept"], answer["plan"]
+    assert all(s["deferred"] for s in steps[1:]) and len(steps) >= 3, answer["plan"]
+    run = execute(client, answer)
+    assert [s["state"] for s in run["steps"]] == ["done"] * len(steps)
+    flute = tracks(client)["Flute"]
+    assert 0 < flute["pan"] <= 0.6 and flute["effects"]["reverb"]["mix"] > 0

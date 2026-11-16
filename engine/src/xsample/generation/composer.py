@@ -569,9 +569,16 @@ class Composer:
                     self._play(lead, s, self.line_bridge, 78)
         flute = "flute" in self.parts and "flute" not in (theme, second)
         if flute:  # a spare flute doubles the climax
-            for s in self.sections:
-                if s.role == "peak":
-                    self._play("flute", s, self.line_peak, 84)
+            peaks = [s for s in self.sections if s.role == "peak"]
+            for s in peaks:
+                self._play("flute", s, self.line_peak, 84)
+            # A piece without a climax (short pieces): it doubles the theme's last statement,
+            # so an added flute is never silent. Pieces with a climax are unchanged.
+            last = [s for s in self.sections if s.role in ("theme", "counter", "variation")]
+            if not peaks and last:
+                s = last[-1]
+                line = self.line_variation if s.role == "variation" else self.line_theme
+                self._play("flute", s, line, 74)
 
     def _pickup(self, slug: str, section: Section) -> None:
         """Two notes at the end of the introduction that lead into the theme's first note."""
