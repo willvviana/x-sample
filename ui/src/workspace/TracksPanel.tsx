@@ -44,6 +44,8 @@ export function TrackList({ client, project, apply, onMix, stems = [] }: Props) 
         {project.tracks.map((track) => (
           <li key={track.id} data-testid="track-item" data-track-id={track.id}>
             <input
+              // Re-mounted when the engine renames the track (assistant, another instrument).
+              key={track.name}
               aria-label={`Name of ${track.name}`}
               defaultValue={track.name}
               maxLength={120}

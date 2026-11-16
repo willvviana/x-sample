@@ -310,6 +310,14 @@ class ProjectService:
                 media=media,
                 generation=params.get("generation"),
             )
+            replaced = params.get("replace_source_id")
+            if replaced:
+                self.edit(
+                    lambda p: ops.replace_source_in_clips(
+                        p, source, str(replaced), params.get("track_name")
+                    )
+                )
+                return
             self.edit(
                 lambda p: ops.add_imported_source(
                     p, source, int(params.get("place_at") or 0), params.get("track_name")

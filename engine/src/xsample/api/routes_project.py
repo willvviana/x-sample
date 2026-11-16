@@ -386,6 +386,7 @@ def build_router(state: EngineState) -> APIRouter:
 
     @api.post("/project/exports", response_model=schemas.JobOut, status_code=202, tags=["audio"])
     def create_export(req: schemas.ExportRequest) -> dict[str, Any]:
+        """Export a sample or a span of the mix (also used by the assistant)."""
         root = svc.root()
 
         def build(r: Path, p: Project) -> tuple[Any, int, int, str]:
@@ -423,6 +424,8 @@ def build_router(state: EngineState) -> APIRouter:
             },
         )
         return job.snapshot()
+
+    state.actions["export"] = create_export
 
     @api.get("/project/exports/{filename}", tags=["audio"], response_class=FileResponse)
     def download_export(filename: str) -> FileResponse:

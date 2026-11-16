@@ -102,6 +102,38 @@ class CompositionRequest(_Req):
     seed: int | None = Field(None, ge=0, le=2**31 - 1)
 
 
+class RevisionRequest(_Req):
+    """A change to one instrument of a composition in the project.
+
+    `source_id` is the part to change (regenerate, replace) or any part of the piece (add).
+    `sections` are indexes into the piece's sections; empty means the whole part."""
+
+    source_id: str = Field(min_length=1, max_length=64)
+    action: Literal["regenerate", "replace", "add"]
+    instrument: str | None = Field(None, pattern=r"^[a-z]{2,16}$")
+    sections: list[int] = Field(default_factory=list, max_length=64)
+
+
+class CompositionPart(BaseModel):
+    source_id: str
+    slug: str
+    name: str
+    run_id: str
+    track_ids: list[str]
+
+
+class CompositionInfo(BaseModel):
+    """A composition in the project as it is now: which source plays each part."""
+
+    composition_id: str
+    title: str
+    key: str | None
+    bpm: float | None
+    sections: list[dict[str, Any]]
+    parts: list[CompositionPart]
+    instruments_available: list[str]
+
+
 class LyricsRequest(_Req):
     prompt: str = Field(min_length=3, max_length=2000)
     vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
@@ -644,6 +676,177 @@ def build_generation_router(state: EngineState) -> APIRouter:
         ) * max(1.0, len(spec.instruments) / 4)
         return view(job.snapshot())
 
+    def _compositions(root: Path, p: Project) -> dict[str, dict[str, Any]]:
+        """Composition id -> its parts as they are on the timeline (one source per part)."""
+        found: dict[str, dict[str, Any]] = {}
+        for s in p.sources:
+            gen = s.generation or {}
+            if gen.get("task") not in ("composition", "composition_revision") or not gen.get(
+                "part"
+            ):
+                continue
+            tracks = sorted({c.track_id for c in p.clips if c.source_id == s.id})
+            if not tracks:
+                continue  # an earlier version, kept for undo
+            comp = str(gen.get("composition_id") or gen.get("id"))
+            entry = found.setdefault(comp, {"parts": [], "run_ids": set()})
+            entry["parts"].append({
+                "source_id": s.id, "slug": str(gen["part"]),
+                "name": str(gen.get("part_name") or Path(s.original_name).stem),
+                "run_id": str(gen.get("id")), "track_ids": tracks,
+                "created_at": str(gen.get("created_at", "")),
+            })  # fmt: skip
+        return found
+
+    def _score_path(root: Path, run_id: str) -> Path:
+        path = generation_job.take_dir(root, run_id) / compose_job.SCORE
+        if not path.is_file():
+            raise ConflictError(
+                "The score of this piece is no longer in the project (its take was discarded)"
+            )
+        return path
+
+    @api.get("/project/compositions", response_model=list[CompositionInfo], tags=["generation"])
+    def list_compositions() -> list[CompositionInfo]:
+        def build(root: Path, p: Project) -> list[CompositionInfo]:
+            out = []
+            for comp, entry in _compositions(root, p).items():
+                newest = max(entry["parts"], key=lambda x: x["created_at"])
+                try:
+                    score = json.loads(_score_path(root, newest["run_id"]).read_text("utf-8"))
+                except (ConflictError, OSError, ValueError):
+                    score = {}
+                used = {x["slug"] for x in entry["parts"]}
+                out.append(CompositionInfo(
+                    composition_id=comp,
+                    title=str((score.get("spec") or {}).get("title") or "Composition"),
+                    key=score.get("key"), bpm=score.get("bpm"),
+                    sections=[{"index": i, "name": s["name"], "start_s": s["start_s"],
+                               "end_s": s["end_s"]}
+                              for i, s in enumerate(score.get("sections") or [])],
+                    parts=[CompositionPart(**{k: v for k, v in x.items() if k != "created_at"})
+                           for x in entry["parts"]],
+                    instruments_available=[i for i in composer.INSTRUMENTS if i not in used],
+                ))  # fmt: skip
+            return out
+
+        return svc.read(build)
+
+    @api.post(
+        "/project/compositions/revise",
+        response_model=GenerationJob,
+        status_code=202,
+        tags=["generation"],
+    )
+    def revise(req: RevisionRequest) -> GenerationJob:
+        """A new version of one part, another instrument in its place, or an added instrument.
+        The result is a take: nothing in the project changes until it is accepted."""
+        problem = runtime.arranger_problem(paths)
+        if problem is not None:
+            raise ConflictError(problem)
+
+        def plan(root: Path, p: Project) -> dict[str, Any]:
+            try:
+                source = p.source(req.source_id)
+            except KeyError:
+                raise ProjectNotFoundError("That part is not in this project") from None
+            gen = source.generation or {}
+            if gen.get("task") not in ("composition", "composition_revision"):
+                raise ProjectError("Only parts of a Structured Composition can be revised")
+            comp = str(gen.get("composition_id") or gen.get("id"))
+            entry = _compositions(root, p).get(comp)
+            if entry is None or not any(x["source_id"] == source.id for x in entry["parts"]):
+                raise ConflictError("That part is no longer on the timeline")
+            if req.action == "add":
+                if not req.instrument:
+                    raise ProjectError("Choose the instrument to add")
+                base_run = max(entry["parts"], key=lambda x: x["created_at"])["run_id"]
+            else:
+                base_run = str(gen.get("id"))
+            if req.action == "replace" and not req.instrument:
+                raise ProjectError("Choose the instrument that should play this part")
+            if req.instrument is not None and req.instrument not in composer.INSTRUMENTS:
+                raise ProjectError("Choose an instrument from: " + ", ".join(composer.INSTRUMENTS))
+            if req.action != "regenerate" and req.sections:
+                raise ProjectError("Only a new version of a part can be limited to sections")
+            score_path = _score_path(root, base_run)
+            first = (
+                json.loads(
+                    (generation_job.take_dir(root, comp) / generation_job.TAKE_META).read_text(
+                        "utf-8"
+                    )
+                )
+                if (generation_job.take_dir(root, comp) / generation_job.TAKE_META).is_file()
+                else {}
+            )
+            trim = float(((first.get("composition") or {}).get("common_trim_db")) or 0.0)
+            context = []
+            for x in entry["parts"]:
+                if req.action != "add" and x["source_id"] == source.id:
+                    continue
+                media = p.source(x["source_id"]).media
+                if media is not None:
+                    context.append(media.path)
+            starts = [c.timeline_start - c.source_in for c in p.clips
+                      if any(c.source_id == x["source_id"] for x in entry["parts"])]  # fmt: skip
+            slug = str(gen["part"]) if req.action != "add" else str(req.instrument)
+            return {
+                "action": req.action,
+                "slug": slug,
+                "new_slug": req.instrument if req.action == "replace" else None,
+                "variation": secrets.randbelow(9999) + 1,
+                "sections": sorted(set(req.sections)),
+                "base_score": score_path.relative_to(root).as_posix(),
+                "context": context[:16],
+                "common_trim_db": max(-60.0, min(0.0, trim)),
+                "composition_id": comp,
+                "replaces_source_id": source.id if req.action != "add" else None,
+                "place_at": max(0, min(starts)) if starts else 0,
+                "title": str(gen.get("title") or "Composition"),
+            }
+
+        rev = svc.read(plan)
+        base = json.loads((svc.root() / rev["base_score"]).read_text("utf-8"))
+        title = rev.pop("title")
+        try:
+            from xsample.generation import revise as revise_mod
+
+            spec, _target = revise_mod.revised_spec(
+                revise_mod.spec_of(base), rev["action"], rev["slug"], rev["new_slug"],
+                rev["variation"],
+            )  # fmt: skip
+        except composer.CompositionError as exc:
+            raise ProjectError(str(exc)) from exc
+        run_id = uuid.uuid4().hex
+        params: dict[str, Any] = {
+            "project_dir": str(svc.root()),
+            "data_dir": str(state.settings.data_dir),
+            "run_id": run_id,
+            "task": "composition_revision",
+            "prompt": "",
+            "sample_rate": svc.view_required().sample_rate,
+            "title": title[:120],
+            "style": spec.style,
+            "bpm": spec.bpm,
+            "tonic": spec.tonic,
+            "mode": spec.mode,
+            "duration_s": spec.duration_s,
+            "instruments": list(spec.instruments),
+            "seed": spec.seed,
+            "revision": rev,
+        }
+        try:
+            job = state.jobs.submit("compose_music", params)
+        except JobRejectedError as exc:
+            raise ConflictError(str(exc)) from exc
+        estimates[job.id] = runtime.estimate_seconds(
+            paths, compose_job.TIMING_KEY, spec.duration_s
+        ) / max(1, len(spec.instruments))
+        return view(job.snapshot())
+
+    state.actions["revise"] = revise
+    state.actions["compositions"] = list_compositions
+
     @api.get("/project/generations", response_model=Generations, tags=["generation"])
     def list_generations() -> Generations:
         root = svc.root()
@@ -733,6 +936,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
             about = {
                 **described,
                 "part": part["slug"],
+                "part_name": part["name"],
+                "composition_id": (meta.get("revision") or {}).get("composition_id") or meta["id"],
                 "composition": {k: comp.get(k) for k in ("bpm", "key", "meter", "style", "bars")},
                 "measurements": part.get("measurements"),
                 "mix": {k: part.get(k) for k in ("gain_db", "pan", "reverb_send", "highpass_hz")},
@@ -740,23 +945,39 @@ def build_generation_router(state: EngineState) -> APIRouter:
             items.append((file, str(part["name"]), about))
         if not items:
             items.append((folder / generation_job.TAKE_AUDIO, title, described))
+        revision = meta.get("revision") if meta.get("task") == "composition_revision" else None
+        replaces: str | None = None
+        if revision is not None:
+            replaces = revision.get("replaces_source_id")
+            if replaces is not None and not svc.read(
+                lambda _r, p: any(c.source_id == replaces for c in p.clips)
+            ):
+                raise ConflictError(
+                    "The part this version replaces is no longer on the timeline; "
+                    "its take can still be listened to"
+                )
+            if req is None or req.at is None:
+                at = int(revision.get("place_at") or 0)
         imports: list[dict[str, Any]] = []
         for file, name, about in items:
             dest = svc.new_incoming_path(".wav")
             shutil.copyfile(file, dest)
-            imports.append(
-                {
-                    "project_dir": str(root),
-                    "incoming_path": str(dest),
-                    "original_name": f"{layout.safe_stem(name, 'take')}.wav",
-                    "sample_rate": rate,
-                    "channels": "keep",
-                    "origin": "generated",
-                    "generation": about,
-                    "place_at": at,
-                    "track_name": name[:120],
-                }
-            )
+            item: dict[str, Any] = {
+                "project_dir": str(root),
+                "incoming_path": str(dest),
+                "original_name": f"{layout.safe_stem(name, 'take')}.wav",
+                "sample_rate": rate,
+                "channels": "keep",
+                "origin": "generated",
+                "generation": about,
+                "place_at": at,
+                "track_name": name[:120],
+            }
+            if replaces is not None:
+                item["replace_source_id"] = replaces
+                if revision is not None and revision.get("action") != "replace":
+                    item["track_name"] = None  # a new version keeps the track's name
+            imports.append(item)
         try:
             job = state.jobs.submit("import_audio", {**imports[0], "chain": imports[1:]})
         except JobRejectedError as exc:

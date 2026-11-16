@@ -51,6 +51,9 @@ class EngineState:
         # the project itself is the durable record.
         self._promotions: dict[str, dict[str, Any]] = {}
         self.jobs = JobManager(settings, on_finished=self._on_job_finished)
+        # Engine operations other routers may start on the user's behalf (the assistant runs
+        # a confirmed plan through the same functions as the Editor's buttons).
+        self.actions: dict[str, Callable[..., Any]] = {}
 
     def start_device_listing(self) -> Job:
         """Enumerates audio devices in a worker; no stream is opened, so no mic access happens."""

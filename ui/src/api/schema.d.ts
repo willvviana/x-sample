@@ -668,7 +668,10 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Create Export */
+    /**
+     * Create Export
+     * @description Export a sample or a span of the mix (also used by the assistant).
+     */
     post: operations["create_export_api_project_exports_post"];
     delete?: never;
     options?: never;
@@ -965,6 +968,68 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/assistant/ask": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Ask
+     * @description Ask the local language model for a plan. Nothing in the project changes: the answer
+     *     is a proposal, checked by the engine, that the user confirms with /assistant/execute.
+     */
+    post: operations["ask_api_assistant_ask_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/assistant/ask/{job_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Ask Result
+     * @description The model's answer, checked against the project as it is now.
+     */
+    get: operations["ask_result_api_assistant_ask__job_id__get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/assistant/execute": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Execute
+     * @description Run a plan the user confirmed (minus the steps they unticked). Edits are one change
+     *     and one undo step; generation and export start jobs exactly like the Editor's buttons.
+     */
+    post: operations["execute_api_assistant_execute_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/assistant/run": {
     parameters: {
       query?: never;
@@ -1064,13 +1129,35 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    /** List Compositions */
+    get: operations["list_compositions_api_project_compositions_get"];
     put?: never;
     /**
      * Compose
      * @description Write and render a structured composition as a take with one file per instrument.
      */
     post: operations["compose_api_project_compositions_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/compositions/revise": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Revise
+     * @description A new version of one part, another instrument in its place, or an added instrument.
+     *     The result is a take: nothing in the project changes until it is accepted.
+     */
+    post: operations["revise_api_project_compositions_revise_post"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1316,6 +1403,48 @@ export interface components {
       source: number;
       /** Timeline */
       timeline: number;
+    };
+    /** AskOut */
+    AskOut: {
+      /** Id */
+      id: string;
+      /** State */
+      state: string;
+      /** Progress */
+      progress: number;
+      /** Message */
+      message: string;
+      /** Error */
+      error?: string | null;
+      plan?: components["schemas"]["ModelPlan"] | null;
+      /** Plan Id */
+      plan_id?: string | null;
+      /** Device */
+      device?: string | null;
+      /** Seconds */
+      seconds?: number | null;
+      /**
+       * Notes
+       * @default []
+       */
+      notes: string[];
+    };
+    /** AskRequest */
+    AskRequest: {
+      /** Text */
+      text: string;
+      /**
+       * Playhead
+       * @default 0
+       */
+      playhead: number;
+      selection?: components["schemas"]["SelectionIn"] | null;
+      /**
+       * Backend
+       * @default vulkan
+       * @enum {string}
+       */
+      backend: "vulkan" | "cpu";
     };
     /** AudioDevice */
     AudioDevice: {
@@ -1577,6 +1706,11 @@ export interface components {
       language_model: boolean;
       /** Tools */
       tools: components["schemas"]["ToolOut"][];
+      model: components["schemas"]["ModelOut"];
+      /** Actions */
+      actions: {
+        [key: string]: string;
+      };
       /** Supported */
       supported: string;
       /** Not Built */
@@ -1697,6 +1831,41 @@ export interface components {
       fade_in?: number | null;
       /** Fade Out */
       fade_out?: number | null;
+    };
+    /**
+     * CompositionInfo
+     * @description A composition in the project as it is now: which source plays each part.
+     */
+    CompositionInfo: {
+      /** Composition Id */
+      composition_id: string;
+      /** Title */
+      title: string;
+      /** Key */
+      key: string | null;
+      /** Bpm */
+      bpm: number | null;
+      /** Sections */
+      sections: {
+        [key: string]: unknown;
+      }[];
+      /** Parts */
+      parts: components["schemas"]["CompositionPart"][];
+      /** Instruments Available */
+      instruments_available: string[];
+    };
+    /** CompositionPart */
+    CompositionPart: {
+      /** Source Id */
+      source_id: string;
+      /** Slug */
+      slug: string;
+      /** Name */
+      name: string;
+      /** Run Id */
+      run_id: string;
+      /** Track Ids */
+      track_ids: string[];
     };
     /**
      * CompositionRequest
@@ -1957,6 +2126,23 @@ export interface components {
        * @enum {string}
        */
       basis: "measured" | "default";
+    };
+    /** ExecuteOut */
+    ExecuteOut: {
+      report: components["schemas"]["Report"] | null;
+      /** Saved */
+      saved: boolean;
+      /** Jobs */
+      jobs: components["schemas"]["StartedJob"][];
+      /** Project */
+      project: unknown;
+    };
+    /** ExecuteRequest */
+    ExecuteRequest: {
+      /** Plan Id */
+      plan_id: string;
+      /** Skip */
+      skip?: number[];
     };
     /** ExportRecord */
     ExportRecord: {
@@ -2544,6 +2730,32 @@ export interface components {
        */
       status: "missing" | "ok" | "size_mismatch" | "hash_mismatch";
     };
+    /** ModelOut */
+    ModelOut: {
+      /** Available */
+      available: boolean;
+      /** Problem */
+      problem: string | null;
+      /** Name */
+      name: string;
+      /** License */
+      license: string;
+      /** Runtime */
+      runtime: string;
+      /** Source */
+      source: string;
+    };
+    /** ModelPlan */
+    ModelPlan: {
+      /** Reply */
+      reply: string;
+      /** Steps */
+      steps: components["schemas"]["PlannedStep"][];
+      /** Problems */
+      problems: string[];
+      /** Interpreter */
+      interpreter: string;
+    };
     /** MoveRequest */
     MoveRequest: {
       /** Timeline Start */
@@ -2669,6 +2881,28 @@ export interface components {
       /** Clip Id */
       clip_id?: string | null;
       selection?: components["schemas"]["SelectionIn"] | null;
+    };
+    /** PlannedStep */
+    PlannedStep: {
+      /** Action */
+      action: string;
+      /** Summary */
+      summary: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "edit" | "revise" | "export" | "save" | "history";
+      /**
+       * Consequential
+       * @default false
+       */
+      consequential: boolean;
+      edit?: components["schemas"]["StepIn"] | null;
+      /** Request */
+      request?: {
+        [key: string]: unknown;
+      } | null;
     };
     /** ProbeRecord */
     ProbeRecord: {
@@ -3004,6 +3238,26 @@ export interface components {
        * @default 0.5
        */
       size: number;
+    };
+    /**
+     * RevisionRequest
+     * @description A change to one instrument of a composition in the project.
+     *
+     *     `source_id` is the part to change (regenerate, replace) or any part of the piece (add).
+     *     `sections` are indexes into the piece's sections; empty means the whole part.
+     */
+    RevisionRequest: {
+      /** Source Id */
+      source_id: string;
+      /**
+       * Action
+       * @enum {string}
+       */
+      action: "regenerate" | "replace" | "add";
+      /** Instrument */
+      instrument?: string | null;
+      /** Sections */
+      sections?: number[];
     };
     /** RhythmOut */
     RhythmOut: {
@@ -3347,6 +3601,20 @@ export interface components {
        * @default true
        */
       linked: boolean;
+    };
+    /** StartedJob */
+    StartedJob: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "revise" | "export";
+      /** Summary */
+      summary: string;
+      /** Job Id */
+      job_id: string | null;
+      /** Error */
+      error?: string | null;
     };
     /** StemIntegrityOut */
     StemIntegrityOut: {
@@ -5687,6 +5955,103 @@ export interface operations {
       };
     };
   };
+  ask_api_assistant_ask_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AskRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AskOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  ask_result_api_assistant_ask__job_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        job_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AskOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  execute_api_assistant_execute_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ExecuteRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ExecuteOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   run_api_assistant_run_post: {
     parameters: {
       query?: never;
@@ -5860,6 +6225,26 @@ export interface operations {
       };
     };
   };
+  list_compositions_api_project_compositions_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CompositionInfo"][];
+        };
+      };
+    };
+  };
   compose_api_project_compositions_post: {
     parameters: {
       query?: never;
@@ -5870,6 +6255,39 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["CompositionRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  revise_api_project_compositions_revise_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RevisionRequest"];
       };
     };
     responses: {

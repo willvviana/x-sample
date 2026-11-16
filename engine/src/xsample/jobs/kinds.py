@@ -66,6 +66,9 @@ class ImportParams(_Params):
     chain: list[dict[str, Any]] = Field(default_factory=list, max_length=32)
     place_at: int = Field(0, ge=0)
     track_name: str | None = Field(None, max_length=120)
+    # A new version of a composition part: the new source takes the place of this one in its
+    # clips (the old source stays in the project). Set by the engine, never by a client.
+    replace_source_id: str | None = Field(None, max_length=64)
     rebuild_source_id: str | None = None
     rebuild_stored_path: str | None = None
 
@@ -162,14 +165,32 @@ class GenerateParams(_Params):
     timesignature: str | None = Field(None, pattern=r"^[2-9]$")
 
 
+class RevisionParams(_Params):
+    """What to change in a stored composition (`generation/revise.py`). The engine fills it in."""
+
+    action: Literal["regenerate", "replace", "add"]
+    slug: str = Field(pattern=r"^[a-z]{2,16}$")
+    new_slug: str | None = Field(None, pattern=r"^[a-z]{2,16}$")
+    variation: int = Field(ge=0, le=10_000)
+    sections: list[int] = Field(default_factory=list, max_length=64)
+    base_score: str = Field(min_length=1, max_length=300)
+    context: list[str] = Field(default_factory=list, max_length=16)
+    common_trim_db: float = Field(0.0, ge=-60.0, le=0.0)
+    composition_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    replaces_source_id: str | None = Field(None, max_length=64)
+    place_at: int = Field(0, ge=0)
+
+
 class ComposeParams(_Params):
     """One structured composition (ADR-0026): the score is written and rendered in the worker."""
 
     project_dir: str
     data_dir: str
     run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    task: Literal["composition"] = "composition"
+    task: Literal["composition", "composition_revision"] = "composition"
     engine: Literal["composer"] = "composer"
+    # Set for a change to one instrument of an existing composition.
+    revision: RevisionParams | None = None
     backend: Literal["cpu"] = "cpu"
     title: str = Field(min_length=1, max_length=120)
     prompt: str = Field("", max_length=2000)
@@ -190,6 +211,18 @@ class LyricsParams(_Params):
     vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
     backend: Literal["vulkan", "cpu"] = "vulkan"
     seed: int | None = Field(None, ge=0, le=2**31 - 1)
+
+
+class AssistantParams(_Params):
+    """One answer of the assistant's language model (ADR-0028). Prompt and schema are built
+    by the engine from the open project; the model's output is checked again afterwards."""
+
+    data_dir: str
+    work_dir: str
+    prompt: str = Field(min_length=1, max_length=60_000)
+    schema_: dict[str, Any] = Field(alias="schema")
+    backend: Literal["vulkan", "cpu"] = "vulkan"
+    timeout_s: float = Field(240.0, ge=10.0, le=900.0)
 
 
 GiB = 1024 * MiB
@@ -430,6 +463,17 @@ KINDS: dict[str, JobKind] = {
         timeout_s=lambda _: 1800.0,
         cancel_latency_s=lambda _: 3.0,
         memory_limit_bytes=GENERATION_RAM_LIMIT,
+    ),
+    "assistant_plan": JobKind(
+        AssistantParams,
+        _uses_gpu_backend,
+        # Qwen3-4B Q4_K_M: 2.4 GiB of weights plus a 6k-token context.
+        est_vram_bytes=lambda p: 3 * GiB if _uses_gpu_backend(p) else 0,
+        est_ram_bytes=lambda _: 4 * GiB,
+        public=False,
+        timeout_s=lambda p: float(getattr(p, "timeout_s", 240.0)) * 2 + 120.0,
+        cancel_latency_s=lambda _: 3.0,
+        memory_limit_bytes=8 * GiB,
     ),
     "test.steps": JobKind(StepsParams, lambda _: False, test_only=True),
     "test.crash": JobKind(CrashParams, lambda _: False, test_only=True),

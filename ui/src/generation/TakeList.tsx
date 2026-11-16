@@ -29,6 +29,12 @@ async function tracksArrived(client: EngineClient, take: Take): Promise<void> {
   throw new Error("The tracks were not added in time; look at the jobs on the System page.");
 }
 
+const REVISION_ACCEPT: Record<"regenerate" | "replace" | "add", string> = {
+  regenerate: "Use this version (the old one stays for undo)",
+  replace: "Replace the part with this instrument",
+  add: "Add as a new track",
+};
+
 const ACTIVE = new Set(["queued", "running", "cancelling"]);
 
 function formatClock(seconds: number): string {
@@ -230,9 +236,11 @@ export function TakeList({
                     ? "Adding…"
                     : take.accepted_at
                       ? "Add again"
-                      : take.parts
-                        ? `Add ${String(take.parts.length)} tracks to the Editor`
-                        : "Add to the Editor"}
+                      : take.revision
+                        ? REVISION_ACCEPT[take.revision.action]
+                        : take.parts
+                          ? `Add ${String(take.parts.length)} tracks to the Editor`
+                          : "Add to the Editor"}
                 </button>
                 {onRegenerate && (
                   <button

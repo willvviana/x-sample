@@ -1,0 +1,684 @@
+"""From a request in plain language to a checked plan of X-Sample actions (ADR-0028).
+
+The language model sees the project (tracks, mix, clips, the composition and its sections) and
+a fixed list of actions. Its output is constrained to a JSON schema built here for the open
+project: action names are constants, track, section and instrument names are enumerations of
+what exists, and numbers have the engine's ranges. The model can therefore only *propose*
+actions from this list; `resolve` checks every one again against the project, turns names
+into ids and units into samples, and produces a plan the user reviews before it runs.
+
+Edits run through the assistant tool registry (`tools.py`: one `ProjectService.edit`, one
+undo step). Generation and export are jobs started through the same functions as the
+Editor's buttons; generation produces takes the user listens to and accepts.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+from xsample.assistant import tools
+from xsample.generation import composer
+from xsample.project import ops
+from xsample.project.model import Effects, Project
+
+MAX_ACTIONS = 8
+INSTRUMENTS = list(composer.INSTRUMENTS)
+CONSEQUENTIAL = {"remove_track", "delete_clip", "replace_instrument", "export"}
+
+
+@dataclass(frozen=True)
+class Composition:
+    """A composition in the project, as the generation routes list it."""
+
+    composition_id: str
+    title: str
+    key: str | None
+    bpm: float | None
+    sections: list[dict[str, Any]]
+    parts: list[dict[str, Any]]  # source_id, slug, name, track_ids
+    available: list[str]
+
+
+@dataclass
+class Context:
+    playhead: int = 0
+    selection: tuple[str, int, int] | None = None
+    compositions: list[Composition] = field(default_factory=list)
+    history: list[tuple[str, str]] = field(default_factory=list)  # (request, reply)
+
+
+# --- what the model may say -----------------------------------------------------------------
+
+_NUM = {"type": "number"}
+
+
+def _obj(action: str, props: dict[str, Any], required: list[str]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {"action": {"const": action}, **props},
+        "required": ["action", *required],
+        "additionalProperties": False,
+    }
+
+
+def _range(lo: float, hi: float, integer: bool = False) -> dict[str, Any]:
+    return {"type": "integer" if integer else "number", "minimum": lo, "maximum": hi}
+
+
+ACTIONS_HELP: dict[str, str] = {
+    "set_gain": "set a track's volume in dB (0 = unchanged level, -6 = half as loud)",
+    "change_gain": "make a track louder (+dB) or quieter (-dB) than it is now",
+    "set_pan": "pan a track: -100 full left, 0 centre, 100 full right",
+    "mute": "mute (on=true) or unmute (on=false) a track",
+    "solo": "solo (on=true) or unsolo a track",
+    "set_effects": "change a track's effects; give only the settings to change. Percentages "
+    "0-100 for reverb, reverb_size, delay and delay_repeats; dB for eq_*; compressor on/off",
+    "effects_off": "switch every effect of a track off",
+    "fade": "fade_in_s at the start and/or fade_out_s at the end of a track's audio; "
+    "track 'all' fades every track (for example a new ending)",
+    "clip_gain": "level of a track's clip in dB",
+    "master_gain": "volume of the whole mix in dB",
+    "rename_track": "rename a track",
+    "remove_track": "remove a track and its clips (the audio files are kept)",
+    "split": "cut a track's clip at a time in seconds",
+    "move_clip": "move a track's clip so it starts at a time in seconds",
+    "trim": "keep only start_s..end_s of a track's clip",
+    "delete_clip": "remove the clip of a track at a time in seconds",
+    "regenerate_part": "write a new version of a composition part (optionally only in the "
+    "named sections); the result is a take to listen to and accept",
+    "replace_instrument": "play a composition part with another instrument (a take)",
+    "add_instrument": "add an instrument part to the composition (a take)",
+    "export": "export the whole mix as a file; master=true makes it -14 LUFS",
+    "save": "save the project",
+    "undo": "undo the last edit",
+    "redo": "redo the last undone edit",
+}
+
+
+def schema(p: Project, ctx: Context) -> dict[str, Any]:
+    """The JSON schema the model's output must follow, for this project."""
+    names = sorted({t.name for t in p.tracks}) or ["(no tracks)"]
+    track = {"enum": names}
+    track_or_all = {"enum": [*names, "all"]}
+    sections = sorted({s["name"] for c in ctx.compositions for s in c.sections}) or ["(none)"]
+    instrument = {"enum": INSTRUMENTS}
+    secs = _range(0, 3600)
+    branches = [
+        _obj("set_gain", {"track": track, "db": _range(-60, 12)}, ["track", "db"]),
+        _obj("change_gain", {"track": track, "by_db": _range(-30, 12)}, ["track", "by_db"]),
+        _obj("set_pan", {"track": track, "pan": _range(-100, 100, True)}, ["track", "pan"]),
+        _obj("mute", {"track": track, "on": {"type": "boolean"}}, ["track", "on"]),
+        _obj("solo", {"track": track, "on": {"type": "boolean"}}, ["track", "on"]),
+        _obj(
+            "set_effects",
+            {
+                "track": track,
+                "reverb": _range(0, 100, True),
+                "reverb_size": _range(0, 100, True),
+                "delay": _range(0, 100, True),
+                "delay_ms": _range(20, 2000, True),
+                "delay_repeats": _range(0, 85, True),
+                "eq_low_db": _range(-12, 12),
+                "eq_mid_db": _range(-12, 12),
+                "eq_high_db": _range(-12, 12),
+                "compressor": {"type": "boolean"},
+                "comp_threshold_db": _range(-48, 0),
+                "comp_ratio": _range(1, 10),
+            },
+            ["track"],
+        ),
+        _obj("effects_off", {"track": track}, ["track"]),
+        _obj(
+            "fade",
+            {"track": track_or_all, "fade_in_s": _range(0, 60), "fade_out_s": _range(0, 60)},
+            ["track"],
+        ),
+        _obj("clip_gain", {"track": track, "db": _range(-60, 12)}, ["track", "db"]),
+        _obj("master_gain", {"db": _range(-60, 12)}, ["db"]),
+        _obj(
+            "rename_track",
+            {"track": track, "name": {"type": "string", "maxLength": 60}},
+            ["track", "name"],
+        ),
+        _obj("remove_track", {"track": track}, ["track"]),
+        _obj("split", {"track": track, "at_s": secs}, ["track", "at_s"]),
+        _obj("move_clip", {"track": track, "to_s": secs}, ["track", "to_s"]),
+        _obj(
+            "trim", {"track": track, "start_s": secs, "end_s": secs}, ["track", "start_s", "end_s"]
+        ),
+        _obj("delete_clip", {"track": track, "at_s": secs}, ["track"]),
+        _obj(
+            "regenerate_part",
+            {
+                "track": track,
+                "sections": {"type": "array", "items": {"enum": sections}, "maxItems": 8},
+            },
+            ["track"],
+        ),
+        _obj(
+            "replace_instrument",
+            {"track": track, "instrument": instrument},
+            ["track", "instrument"],
+        ),
+        _obj("add_instrument", {"instrument": instrument}, ["instrument"]),
+        _obj(
+            "export",
+            {"format": {"enum": ["wav", "flac", "mp3"]}, "master": {"type": "boolean"}},
+            ["format", "master"],
+        ),
+        _obj("save", {}, []),
+        _obj("undo", {}, []),
+        _obj("redo", {}, []),
+    ]
+    return {
+        "type": "object",
+        "properties": {
+            "reply": {"type": "string", "maxLength": 400},
+            "actions": {"type": "array", "items": {"anyOf": branches}, "maxItems": MAX_ACTIONS},
+        },
+        "required": ["reply", "actions"],
+        "additionalProperties": False,
+    }
+
+
+def _db(gain: float) -> str:
+    return "silent" if gain <= 0 else f"{20 * math.log10(gain):+.1f} dB"
+
+
+def describe_project(p: Project, ctx: Context) -> str:
+    """What the model is told about the project: names, levels and times, never audio."""
+    rate = p.sample_rate
+    lines = [
+        f"Project '{p.name}', length {ops.timeline_length(p) / rate:.1f} s, "
+        f"master {_db(p.master.gain)}."
+    ]
+    for c in ctx.compositions:
+        parts = ", ".join(f"{x['name']} (track '{_track_name(p, x)}')" for x in c.parts)
+        lines.append(
+            f"Composition '{c.title}' ({c.key}, {c.bpm:g} bpm): parts {parts}."
+            if c.bpm
+            else f"Composition '{c.title}': parts {parts}."
+        )
+        lines.append(
+            "Sections: "
+            + "; ".join(f"{s['name']} {s['start_s']:.0f}-{s['end_s']:.0f} s" for s in c.sections)
+        )
+        if c.available:
+            lines.append("Instruments that can be added: " + ", ".join(c.available) + ".")
+    lines.append("Tracks:")
+    for t in p.tracks:
+        fx = t.effects
+        on = []
+        if fx.reverb.mix > 0:
+            on.append(f"reverb {round(fx.reverb.mix * 100)}%")
+        if fx.delay.mix > 0:
+            on.append(f"delay {round(fx.delay.mix * 100)}%")
+        if fx.compressor.enabled:
+            on.append("compressor")
+        if any((fx.eq.low_db, fx.eq.mid_db, fx.eq.high_db)):
+            on.append(f"eq {fx.eq.low_db:+g}/{fx.eq.mid_db:+g}/{fx.eq.high_db:+g} dB")
+        clips = [c for c in p.clips if c.track_id == t.id]
+        spans = ", ".join(
+            f"{c.timeline_start / rate:.1f}-{c.timeline_end / rate:.1f} s"
+            for c in sorted(clips, key=lambda c: c.timeline_start)[:4]
+        )
+        pan = (
+            "centre"
+            if t.pan == 0
+            else f"{abs(round(t.pan * 100))}% {'left' if t.pan < 0 else 'right'}"
+        )
+        lines.append(
+            f"- '{t.name}': {_db(t.gain)}, pan {pan}"
+            + (", muted" if t.muted else "")
+            + (", solo" if t.solo else "")
+            + (f", effects: {', '.join(on)}" if on else ", no effects")
+            + (f", clips at {spans}" if spans else ", no clips")
+        )
+    lines.append(f"Playhead at {ctx.playhead / rate:.1f} s.")
+    if ctx.selection is not None:
+        tid, a, b = ctx.selection
+        name = next((t.name for t in p.tracks if t.id == tid), "?")
+        lines.append(f"Selection: track '{name}', {a / rate:.1f}-{b / rate:.1f} s.")
+    return "\n".join(lines)
+
+
+def _track_name(p: Project, part: dict[str, Any]) -> str:
+    ids = part.get("track_ids") or []
+    return next((t.name for t in p.tracks if ids and t.id == ids[0]), part.get("name", "?"))
+
+
+SYSTEM = """You are the mixing and arranging assistant inside X-Sample, a local music editor.
+You change the open project only by returning actions from the list below, as JSON. You cannot
+run programs, open files, browse, or do anything that is not in the list.
+
+Rules:
+- Use track, section and instrument names exactly as listed.
+- Do only what the user asked. If something cannot be done with these actions, say so in
+  "reply" and leave it out; never pretend.
+- If the request is unclear (for example two tracks could be meant), ask in "reply" and
+  return no actions.
+- Decibels: "a bit" is about 2 dB, "noticeably" 4 dB, "a lot" 6 dB. Louder = change_gain
+  with a positive by_db, quieter = negative.
+- Reverb and delay amounts are percentages: subtle 15, moderate 30, a lot 50.
+- "Change the ending" or "fade out the end" means fade with track "all" and fade_out_s.
+- Generation actions (regenerate_part, replace_instrument, add_instrument) make a take the
+  user listens to before it replaces anything.
+- "reply" is one or two short sentences saying what you will do.
+
+Actions:
+{actions}
+
+"""
+
+EXAMPLES: list[tuple[str, dict[str, Any]]] = [
+    (
+        "make the piano a bit quieter and pan the violin slightly left",
+        {
+            "reply": "Lowering the piano by 2 dB and panning the violin 25% left.",
+            "actions": [
+                {"action": "change_gain", "track": "Piano", "by_db": -2},
+                {"action": "set_pan", "track": "Violin", "pan": -25},
+            ],
+        },
+    ),
+    (
+        "add some reverb to the drums and export an mp3",
+        {
+            "reply": "Adding moderate reverb to the drums, then exporting a mastered MP3.",
+            "actions": [
+                {"action": "set_effects", "track": "Drums", "reverb": 30},
+                {"action": "export", "format": "mp3", "master": True},
+            ],
+        },
+    ),
+    (
+        "write lyrics about the sea",
+        {
+            "reply": "I can't write lyrics from here; that is done in the AI studio. "
+            "Nothing was changed.",
+            "actions": [],
+        },
+    ),
+]
+
+
+def build_prompt(p: Project, ctx: Context, request: str) -> str:
+    """A ChatML prompt for Qwen3 (the model's own chat format)."""
+    actions = "\n".join(f"- {name}: {text}" for name, text in ACTIONS_HELP.items())
+    examples = "\n".join(f"User: {q}\n{json.dumps(r)}" for q, r in EXAMPLES)
+    system = (
+        SYSTEM.format(actions=actions)
+        + "\nExamples:\n"
+        + examples
+        + "\n\nThe project now:\n"
+        + describe_project(p, ctx)
+    )
+    turns = [f"<|im_start|>system\n{system}<|im_end|>"]
+    for asked, answered in ctx.history[-3:]:
+        turns.append(f"<|im_start|>user\n{asked}<|im_end|>")
+        turns.append(
+            f"<|im_start|>assistant\n{json.dumps({'reply': answered, 'actions': []})}<|im_end|>"
+        )
+    turns.append(f"<|im_start|>user\n{request.strip()}<|im_end|>")
+    turns.append("<|im_start|>assistant\n")
+    return "\n".join(turns)
+
+
+# --- what the engine will do ----------------------------------------------------------------
+
+
+class PlannedStep(BaseModel):
+    action: str
+    summary: str  # what the step will do, in words, with the resolved values
+    kind: Literal["edit", "revise", "export", "save", "history"]
+    consequential: bool = False
+    edit: tools.StepIn | None = None
+    request: dict[str, Any] | None = None  # for revise and export: the request body
+
+
+class ModelPlan(BaseModel):
+    reply: str
+    steps: list[PlannedStep]
+    problems: list[str]  # proposed actions the engine refused, and why
+    interpreter: str
+
+
+class _Refused(Exception):
+    pass
+
+
+def _track(p: Project, name: str) -> Any:
+    found = [t for t in p.tracks if t.name == name]
+    if not found:
+        raise _Refused(f"there is no track called '{name}'")
+    if len(found) > 1:
+        raise _Refused(f"{len(found)} tracks are called '{name}'; rename one first")
+    return found[0]
+
+
+def _clips(p: Project, track_id: str) -> list[Any]:
+    return sorted((c for c in p.clips if c.track_id == track_id), key=lambda c: c.timeline_start)
+
+
+def _clip_at(p: Project, track: Any, at: int | None) -> Any:
+    clips = _clips(p, track.id)
+    if not clips:
+        raise _Refused(f"track '{track.name}' has no clip")
+    if at is None:
+        if len(clips) > 1:
+            raise _Refused(f"track '{track.name}' has {len(clips)} clips; say which time")
+        return clips[0]
+    for c in clips:
+        if c.timeline_start <= at < c.timeline_end:
+            return c
+    raise _Refused(f"track '{track.name}' has no clip at {at / p.sample_rate:.1f} s")
+
+
+def _gain(db: float) -> float:
+    return 0.0 if db <= -60 else min(4.0, 10 ** (db / 20))
+
+
+def _part_of(ctx: Context, track_id: str) -> tuple[Composition, dict[str, Any]]:
+    for comp in ctx.compositions:
+        for part in comp.parts:
+            if track_id in part["track_ids"]:
+                return comp, part
+    raise _Refused("that track is not a part of a Structured Composition")
+
+
+def _effects_patch(current: Effects, a: dict[str, Any]) -> Effects:
+    fx = current.model_dump()
+    pct = {
+        "reverb": ("reverb", "mix"),
+        "reverb_size": ("reverb", "size"),
+        "delay": ("delay", "mix"),
+        "delay_repeats": ("delay", "feedback"),
+    }
+    for key, (group, field_) in pct.items():
+        if key in a:
+            fx[group][field_] = max(0.0, min(1.0, float(a[key]) / 100))
+    if "delay_ms" in a:
+        fx["delay"]["time_ms"] = float(a["delay_ms"])
+    for key in ("eq_low_db", "eq_mid_db", "eq_high_db"):
+        if key in a:
+            fx["eq"][key.removeprefix("eq_")] = float(a[key])
+    if "compressor" in a:
+        fx["compressor"]["enabled"] = bool(a["compressor"])
+    if "comp_threshold_db" in a:
+        fx["compressor"]["threshold_db"] = float(a["comp_threshold_db"])
+        fx["compressor"]["enabled"] = True
+    if "comp_ratio" in a:
+        fx["compressor"]["ratio"] = float(a["comp_ratio"])
+        fx["compressor"]["enabled"] = True
+    return Effects.model_validate(fx)
+
+
+def _resolve_one(p: Project, ctx: Context, a: dict[str, Any]) -> list[PlannedStep]:
+    rate = p.sample_rate
+    kind = str(a.get("action"))
+
+    def samples(seconds: Any) -> int:
+        return max(0, round(float(seconds) * rate))
+
+    def edit(tool: str, params: dict[str, Any], summary: str) -> PlannedStep:
+        step = tools.StepIn(tool=tool, params=params, summary=summary)
+        return PlannedStep(
+            action=kind,
+            summary=summary,
+            kind="edit",
+            edit=step,
+            consequential=kind in CONSEQUENTIAL,
+        )
+
+    if kind in ("undo", "redo"):
+        return [
+            PlannedStep(
+                action=kind,
+                summary=f"{kind.capitalize()} the last edit",
+                kind="history",
+                edit=tools.StepIn(tool=f"history.{kind}", summary=f"{kind} the last edit"),
+            )
+        ]
+    if kind == "save":
+        return [PlannedStep(action=kind, summary="Save the project", kind="save")]
+    if kind == "master_gain":
+        g = _gain(float(a["db"]))
+        return [edit("master.gain", {"gain": g}, f"Master volume to {_db(g)}")]
+    if kind == "export":
+        fmt, master = str(a["format"]), bool(a["master"])
+        body: dict[str, Any] = {
+            "kind": "selection",
+            "start": 0,
+            "end": ops.timeline_length(p),
+            "name": f"{p.name} {'master' if master else 'mix'}",
+            "format": fmt,
+            "subtype": "MP3_320" if fmt == "mp3" else "PCM_24",
+        }
+        if body["end"] <= 0:
+            raise _Refused("the timeline is empty; there is nothing to export")
+        if master:
+            body["master_lufs"] = -14.0
+        text = f"Export the whole mix as {fmt.upper()}" + (
+            ", mastered to -14 LUFS" if master else ""
+        )
+        return [
+            PlannedStep(action=kind, summary=text, kind="export", request=body, consequential=True)
+        ]
+    if kind == "add_instrument":
+        if not ctx.compositions:
+            raise _Refused("there is no Structured Composition in this project to add to")
+        comp = ctx.compositions[0]
+        inst = str(a["instrument"])
+        if inst not in comp.available:
+            raise _Refused(f"the composition already has a {inst} part")
+        body = {"source_id": comp.parts[0]["source_id"], "action": "add", "instrument": inst}
+        return [
+            PlannedStep(
+                action=kind,
+                summary=f"Write a {inst} part for '{comp.title}' (a take to listen to and accept)",
+                kind="revise",
+                request=body,
+            )
+        ]
+    if kind == "fade" and a.get("track") == "all":
+        steps = []
+        for t in p.tracks:
+            if _clips(p, t.id):
+                steps += _resolve_one(p, ctx, {**a, "track": t.name})
+        if not steps:
+            raise _Refused("no track has a clip to fade")
+        return steps
+
+    track = _track(p, str(a.get("track", "")))
+    name = track.name
+    if kind == "set_gain":
+        g = _gain(float(a["db"]))
+        return [
+            edit("track.gain", {"track_ids": [track.id], "gain": g}, f"'{name}' volume to {_db(g)}")
+        ]
+    if kind == "change_gain":
+        now = 20 * math.log10(track.gain) if track.gain > 0 else -60.0
+        g = _gain(now + float(a["by_db"]))
+        return [
+            edit(
+                "track.gain",
+                {"track_ids": [track.id], "gain": g},
+                f"'{name}' {float(a['by_db']):+g} dB (from {_db(track.gain)} to {_db(g)})",
+            )
+        ]
+    if kind == "set_pan":
+        pan = max(-100, min(100, int(a["pan"]))) / 100
+        where = (
+            "centre" if pan == 0 else f"{abs(round(pan * 100))}% {'left' if pan < 0 else 'right'}"
+        )
+        return [edit("track.pan", {"track_id": track.id, "pan": pan}, f"Pan '{name}' {where}")]
+    if kind in ("mute", "solo"):
+        on = bool(a["on"])
+        word = kind if on else f"un{kind}"
+        return [
+            edit(
+                f"track.{kind}",
+                {"track_ids": [track.id], "on": on},
+                f"{word.capitalize()} '{name}'",
+            )
+        ]
+    if kind in ("set_effects", "effects_off"):
+        fx = Effects() if kind == "effects_off" else _effects_patch(track.effects, a)
+        changed = ", ".join(f"{k} {v}" for k, v in a.items() if k not in ("action", "track"))
+        text = (
+            f"Switch every effect of '{name}' off"
+            if kind == "effects_off"
+            else (f"Effects of '{name}': {changed}")
+        )
+        return [edit("track.effects", {"track_id": track.id, "effects": fx.model_dump()}, text)]
+    if kind == "fade":
+        clips = _clips(p, track.id)
+        if not clips:
+            raise _Refused(f"track '{name}' has no clip")
+        steps = []
+        if a.get("fade_in_s") is not None:
+            c = clips[0]
+            n = min(samples(a["fade_in_s"]), c.duration - min(c.fade_out, c.duration))
+            steps.append(
+                edit(
+                    "clip.mix",
+                    {"clip_id": c.id, "fade_in": n},
+                    f"Fade '{name}' in over {n / rate:.1f} s",
+                )
+            )
+        if a.get("fade_out_s") is not None:
+            c = clips[-1]
+            fade_in = c.fade_in
+            if steps and clips[0].id == c.id and steps[0].edit is not None:
+                fade_in = int(steps[0].edit.params["fade_in"])
+            n = min(samples(a["fade_out_s"]), c.duration - fade_in)
+            steps.append(
+                edit(
+                    "clip.mix",
+                    {"clip_id": c.id, "fade_out": n},
+                    f"Fade '{name}' out over its last {n / rate:.1f} s",
+                )
+            )
+        if not steps:
+            raise _Refused("say how long the fade should be")
+        return steps
+    if kind == "clip_gain":
+        c = _clip_at(p, track, None)
+        g = _gain(float(a["db"]))
+        return [edit("clip.mix", {"clip_id": c.id, "gain": g}, f"Clip on '{name}' to {_db(g)}")]
+    if kind == "rename_track":
+        new = str(a["name"]).strip()[:60]
+        if not new:
+            raise _Refused("the new name is empty")
+        return [
+            edit("track.rename", {"track_id": track.id, "name": new}, f"Rename '{name}' to '{new}'")
+        ]
+    if kind == "remove_track":
+        return [
+            edit(
+                "track.remove",
+                {"track_id": track.id},
+                f"Remove track '{name}' and its clips (audio files are kept; undo restores it)",
+            )
+        ]
+    if kind == "split":
+        at = samples(a["at_s"])
+        c = _clip_at(p, track, at)
+        return [
+            edit("clip.split", {"clip_id": c.id, "at": at}, f"Cut '{name}' at {at / rate:.1f} s")
+        ]
+    if kind == "move_clip":
+        c = _clip_at(p, track, None)
+        to = samples(a["to_s"])
+        return [
+            edit(
+                "clip.move",
+                {"clip_id": c.id, "timeline_start": to},
+                f"Move the clip on '{name}' to start at {to / rate:.1f} s",
+            )
+        ]
+    if kind == "trim":
+        start, end = samples(a["start_s"]), samples(a["end_s"])
+        if end <= start:
+            raise _Refused("the end of a trim must come after its start")
+        c = _clip_at(p, track, start)
+        return [
+            edit(
+                "clip.trim",
+                {"clip_id": c.id, "start": start, "end": end},
+                f"Trim '{name}' to {start / rate:.1f}-{end / rate:.1f} s",
+            )
+        ]
+    if kind == "delete_clip":
+        when = samples(a["at_s"]) if a.get("at_s") is not None else None
+        c = _clip_at(p, track, when)
+        return [
+            edit(
+                "clip.delete",
+                {"clip_id": c.id},
+                f"Remove the clip on '{name}' at {c.timeline_start / rate:.1f} s",
+            )
+        ]
+    if kind in ("regenerate_part", "replace_instrument"):
+        comp, part = _part_of(ctx, track.id)
+        if kind == "regenerate_part":
+            wanted = [str(s) for s in a.get("sections") or []]
+            index = {s["name"]: s["index"] for s in comp.sections}
+            missing = [s for s in wanted if s not in index]
+            if missing:
+                raise _Refused(f"the piece has no section called {', '.join(missing)}")
+            body = {
+                "source_id": part["source_id"],
+                "action": "regenerate",
+                "sections": [index[s] for s in wanted],
+            }
+            where = f" in {', '.join(wanted)}" if wanted else ""
+            text = f"Write a new version of the {part['name'].lower()}{where} (a take to accept)"
+        else:
+            inst = str(a["instrument"])
+            if inst == part["slug"]:
+                raise _Refused(f"'{name}' is already played by the {inst}")
+            if inst not in comp.available:
+                raise _Refused(f"the composition already has a {inst} part")
+            body = {"source_id": part["source_id"], "action": "replace", "instrument": inst}
+            text = f"Play the {part['name'].lower()} part with the {inst} (a take to accept)"
+        return [
+            PlannedStep(
+                action=kind,
+                summary=text,
+                kind="revise",
+                request=body,
+                consequential=kind in CONSEQUENTIAL,
+            )
+        ]
+    raise _Refused(f"'{kind}' is not an action X-Sample has")
+
+
+def resolve(p: Project, data: dict[str, Any], ctx: Context, interpreter: str) -> ModelPlan:
+    """Check every proposed action against the project; refuse what does not fit."""
+    reply = str(data.get("reply") or "").strip()[:400]
+    proposed = data.get("actions") or []
+    steps: list[PlannedStep] = []
+    problems: list[str] = []
+    if not isinstance(proposed, list):
+        proposed = []
+    for n, action in enumerate(proposed[:MAX_ACTIONS], start=1):
+        if not isinstance(action, dict):
+            problems.append(f"Action {n} was not understood")
+            continue
+        try:
+            steps += _resolve_one(p, ctx, action)
+        except _Refused as exc:
+            problems.append(f"{action.get('action', 'Action')}: {exc}")
+        except (KeyError, TypeError, ValueError) as exc:
+            problems.append(f"{action.get('action', 'Action')}: invalid values ({exc})")
+    history = [s for s in steps if s.kind == "history"]
+    if history and len(steps) > 1:
+        problems.append("Undo and redo run on their own; the other actions were left out")
+        steps = history[:1]
+    return ModelPlan(reply=reply, steps=steps, problems=problems, interpreter=interpreter)

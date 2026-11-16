@@ -27,6 +27,9 @@ test("a command is planned first, runs only on request, and reports the project'
 }) => {
   await prepare(page, 3);
   await expect(page.getByTestId("assistant-kind")).toContainText("not a language model");
+  // Without the language model files the Assistant says so and offers no request field.
+  await expect(page.getByTestId("llm-kind")).toContainText("not installed");
+  await expect(page.getByTestId("llm-input")).toHaveCount(0);
   const before = await view(page);
 
   await ask(page, "turn tone down by 6 dB, then add a track called Notes");

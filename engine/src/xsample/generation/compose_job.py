@@ -58,6 +58,10 @@ def run_composition(
     params: dict[str, Any], progress: Progress, cancelled: Callable[[], bool]
 ) -> dict[str, Any]:
     try:
+        if params.get("revision"):
+            from xsample.generation import revise
+
+            return revise.run_revision(params, progress, cancelled)
         return _run(params, progress, cancelled)
     except ChildCancelled as exc:
         with contextlib.suppress(OSError, ValueError):

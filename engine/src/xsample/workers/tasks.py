@@ -284,6 +284,12 @@ def compose_music(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     return compose_job.run_composition(params, lambda f, m: ctx.progress(f, m), ctx.cancelled)
 
 
+def assistant_plan(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
+    from xsample.assistant import llm
+
+    return llm.plan_with_model(params, lambda f, m: ctx.progress(f, m), ctx.cancelled)
+
+
 def write_lyrics(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     from xsample.generation import job as generation_job
 
@@ -348,6 +354,7 @@ TASKS: dict[str, TaskFn] = {
     "generate_audio": generate_audio,
     "compose_music": compose_music,
     "write_lyrics": write_lyrics,
+    "assistant_plan": assistant_plan,
     "test.steps": test_steps,
     "test.crash": test_crash,
     "test.hang": test_hang,

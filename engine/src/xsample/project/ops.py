@@ -196,6 +196,42 @@ def remove_track(p: Project, track_id: str) -> None:
 # --- sources and clips ------------------------------------------------------------------
 
 
+def replace_source_in_clips(
+    p: Project, source: Source, old_source_id: str, track_name: str | None = None
+) -> list[Clip]:
+    """Put a new version of a source (same length, same timing) in place of the old one in
+    every clip that uses it. Positions, trims, gains and fades are kept; the old source stays
+    in the project, so undo brings it back. A track named like the old part is renamed."""
+    existing = next((s for s in p.sources if s.id == source.id), None)
+    if existing is None:
+        p.sources.append(source)
+        existing = source
+    if existing.media is None:
+        raise ProjectError("The imported source has no decoded audio")
+    old = next((s for s in p.sources if s.id == old_source_id), None)
+    clips = [c for c in p.clips if c.source_id == old_source_id]
+    if old is None or not clips:
+        raise ProjectError("The part this version replaces is no longer on the timeline")
+    frames = existing.media.frames
+    for c in clips:
+        if c.source_in >= frames:
+            raise ProjectError("The new version is shorter than the part it replaces")
+        c.source_id = existing.id
+        c.duration = min(c.duration, frames - c.source_in)
+        c.fade_in = min(c.fade_in, c.duration)
+        c.fade_out = min(c.fade_out, c.duration - c.fade_in)
+        c.time_map = unity_time_map(c.source_in, c.timeline_start, c.duration)
+    old_name = (old.generation or {}).get("part_name") or Path(old.original_name).stem
+    if track_name:  # another instrument: a track still named after the old one follows it
+        for t in {c.track_id for c in clips}:
+            track = track_by_id(p, t)
+            if track.name == old_name:
+                track.name = track_name[:120]
+    log(p, "source.replace", source=existing.id, replaced=old_source_id,
+        clips=[c.id for c in clips])  # fmt: skip
+    return clips
+
+
 def add_imported_source(
     p: Project, source: Source, place_at: int = 0, track_name: str | None = None
 ) -> tuple[Source, Clip]:

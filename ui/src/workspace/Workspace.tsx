@@ -12,6 +12,8 @@ import { ImportPanel } from "./ImportPanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
 import { AssistantPanel } from "./AssistantPanel";
+import { ModelAssistant } from "./ModelAssistant";
+import { CompositionPanel } from "./CompositionPanel";
 import { ExportVerdictNote } from "./ExportVerdictNote";
 import { LinkBar } from "./LinkBar";
 import { Timeline, type Selection } from "./Timeline";
@@ -902,6 +904,15 @@ export function Workspace({
           preferredSourceId={activeClip?.source_id}
           onChanged={projectPoll.refresh}
           onError={report}
+        />
+
+        <CompositionPanel client={client} project={project} onError={report} />
+
+        <ModelAssistant
+          client={client}
+          playhead={playhead}
+          selection={selection}
+          onChanged={projectPoll.refresh}
         />
 
         <AssistantPanel

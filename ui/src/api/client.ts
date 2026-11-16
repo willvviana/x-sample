@@ -33,6 +33,13 @@ export type AssistantPlan = components["schemas"]["Plan"];
 export type AssistantStep = components["schemas"]["Step"];
 export type AssistantReport = components["schemas"]["Report"];
 export type AssistantPlanRequest = components["schemas"]["PlanRequest"];
+export type AssistantCapabilities = components["schemas"]["Capabilities"];
+export type AssistantAsk = components["schemas"]["AskOut"];
+export type AssistantAskRequest = components["schemas"]["AskRequest"];
+export type AssistantModelPlan = components["schemas"]["ModelPlan"];
+export type AssistantExecution = components["schemas"]["ExecuteOut"];
+export type CompositionInfo = components["schemas"]["CompositionInfo"];
+export type RevisionRequest = components["schemas"]["RevisionRequest"];
 export type PlacementItem = components["schemas"]["PlacementItem"];
 export type PlacementResult = components["schemas"]["PlacementResult"];
 export type GenerationCapabilities = components["schemas"]["GenerationCapabilities"];
@@ -47,7 +54,14 @@ export type CompositionRequest = components["schemas"]["CompositionRequest"];
 /** What made a take, as the engine wrote it next to the audio (generated/<id>/take.json). */
 export interface Take {
   id: string;
-  task: "music" | "instrument" | "vocals" | "transform" | "composition";
+  task: "music" | "instrument" | "vocals" | "transform" | "composition" | "composition_revision";
+  /** For a change to one instrument of a composition in the project. */
+  revision?: {
+    action: "regenerate" | "replace" | "add";
+    slug: string;
+    new_slug: string | null;
+    sections: number[];
+  };
   engine: "acestep" | "arranger" | "composer";
   title: string;
   prompt: string;
@@ -196,6 +210,26 @@ export class EngineClient {
   /** Run planned steps as one edit; the report is read back from the project. */
   assistantRun(steps: AssistantStep[]): Promise<AssistantReport> {
     return this.post("/api/assistant/run", { steps });
+  }
+  assistantCapabilities(): Promise<AssistantCapabilities> {
+    return this.request("/api/assistant");
+  }
+  /** Ask the local language model for a plan; poll `assistantAnswer` for it. */
+  assistantAsk(body: AssistantAskRequest): Promise<AssistantAsk> {
+    return this.post("/api/assistant/ask", body);
+  }
+  assistantAnswer(id: string): Promise<AssistantAsk> {
+    return this.request(`/api/assistant/ask/${encodeURIComponent(id)}`);
+  }
+  /** Run a plan the user confirmed, without the steps at the `skip` indexes. */
+  assistantExecute(planId: string, skip: number[]): Promise<AssistantExecution> {
+    return this.post("/api/assistant/execute", { plan_id: planId, skip });
+  }
+  compositions(): Promise<CompositionInfo[]> {
+    return this.request("/api/project/compositions");
+  }
+  reviseComposition(body: RevisionRequest): Promise<GenerationJob> {
+    return this.post("/api/project/compositions/revise", body);
   }
   saveProject(): Promise<ProjectView> {
     return this.post("/api/project/save");

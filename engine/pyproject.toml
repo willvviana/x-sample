@@ -63,5 +63,6 @@ markers = [
     "hardware: records from real audio devices (run with -m hardware)",
     "research: needs the HTDemucs research export installed locally (run with -m research)",
     "generation: runs the locally installed generation runtimes and models (run with -m generation)",
+    "assistant: runs the local language model of the assistant (run with -m assistant)",
 ]
-addopts = "-m 'not gpu and not hardware and not research and not generation' -ra"
+addopts = "-m 'not gpu and not hardware and not research and not generation and not assistant' -ra"

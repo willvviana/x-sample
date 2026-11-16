@@ -150,3 +150,111 @@ def test_a_running_composition_is_cancelled_and_leaves_nothing(
     assert finished(client, job_id, 60)["state"] == "cancelled"
     time.sleep(0.5)
     assert not [p for p in (root / "generated").glob("*") if p.is_dir()]
+
+
+def _accepted(client: TestClient, run_id: str, tracks: int) -> dict[str, Any]:
+    r = client.post(f"/api/project/generations/{run_id}/accept", headers=AUTH, json={})
+    assert r.status_code == 202, r.text
+    assert wait_for_job(client, r.json()["id"], AUTH)["state"] == "succeeded"
+    deadline = time.monotonic() + 120
+    view: dict[str, Any] = {}
+    while time.monotonic() < deadline:  # a composition's later parts are chained imports
+        busy = [j for j in client.get("/api/jobs", headers=AUTH).json()
+                if j["state"] in ("queued", "running")]  # fmt: skip
+        view = client.get("/api/project", headers=AUTH).json()
+        if not busy and len(view["tracks"]) == tracks:
+            return view
+        time.sleep(0.3)
+    raise AssertionError(f"accept did not finish: {view['tracks']}")
+
+
+def _export(client: TestClient, root: Path, length: int, name: str) -> np.ndarray[Any, Any]:
+    body = {"kind": "selection", "start": 0, "end": length, "name": name}
+    r = client.post("/api/project/exports", headers=AUTH, json=body)
+    assert wait_for_job(client, r.json()["id"], AUTH)["state"] == "succeeded"
+    return read(sorted((root / "exports").glob(f"{name}*.wav"))[-1])
+
+
+def _revise(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
+    r = client.post("/api/project/compositions/revise", headers=AUTH, json=body)
+    assert r.status_code == 202, r.text
+    job = finished(client, r.json()["id"])
+    assert job["state"] == "succeeded", job
+    take: dict[str, Any] = job["take"]
+    return take
+
+
+def test_one_instrument_is_regenerated_replaced_added_and_removed(
+    studio: tuple[TestClient, Path],
+) -> None:
+    """Every revision changes exactly one part of the export, and undo brings the old one back."""
+    client, root = studio
+    request = {"description": "calm ballad", "title": "Revise test", "bpm": 84, "key": "A minor",
+               "duration_s": 40, "seed": 5,
+               "instruments": ["piano", "violin", "bass", "drums"]}  # fmt: skip
+    r = client.post("/api/project/compositions", headers=AUTH, json=request)
+    take = finished(client, r.json()["id"])["take"]
+    stems = {p["slug"]: read(root / "generated" / take["id"] / p["file"]) for p in take["parts"]}
+    view = _accepted(client, take["id"], 4)
+    length = view["length_samples"]
+    piano = next(t for t in view["tracks"] if t["name"] == "Piano")
+    client.patch(f"/api/project/tracks/{piano['id']}", headers=AUTH, json={"gain": 0.5})
+    original = _export(client, root, length, "original")
+
+    comps = client.get("/api/project/compositions", headers=AUTH).json()
+    assert len(comps) == 1 and {p["slug"] for p in comps[0]["parts"]} == set(stems)
+    part = {p["slug"]: p for p in comps[0]["parts"]}
+    sections = comps[0]["sections"]
+
+    # 1. A new version of the violin in two sections only.
+    chosen = [1, 2]
+    rev = _revise(client, {"source_id": part["violin"]["source_id"], "action": "regenerate",
+                           "sections": chosen})  # fmt: skip
+    assert rev["task"] == "composition_revision" and rev["revision"]["sections"]
+    new_violin = read(root / "generated" / rev["id"] / rev["parts"][0]["file"])
+    assert new_violin.shape == stems["violin"].shape
+    outside = slice(0, round(sections[chosen[0]]["start_s"] * RATE) - RATE)
+    assert float(np.abs(new_violin[outside] - stems["violin"][outside]).max()) < 2e-3
+    assert float(np.abs(new_violin - stems["violin"]).max()) > 0.01, "nothing changed"
+    before_accept = client.get("/api/project", headers=AUTH).json()
+    view = _accepted(client, rev["id"], 4)
+    assert [t["name"] for t in view["tracks"]] == ["Piano", "Violin", "Bass", "Drums"]
+    assert next(t for t in view["tracks"] if t["name"] == "Piano")["gain"] == 0.5
+    revised = _export(client, root, length, "violin2")
+    diff = revised - original
+    assert float(np.abs(diff - (new_violin - stems["violin"])).max()) < 2e-4, "only the violin"
+    assert len(view["sources"]) == len(before_accept["sources"]) + 1, "the old version is kept"
+
+    # Undo puts the previous violin back exactly.
+    client.post("/api/project/undo", headers=AUTH)
+    assert float(np.abs(_export(client, root, length, "undone") - original).max()) < 1e-4
+    client.post("/api/project/redo", headers=AUTH)
+
+    # 2. The bass replaced by a cello: the track follows the instrument.
+    comps = client.get("/api/project/compositions", headers=AUTH).json()
+    part = {p["slug"]: p for p in comps[0]["parts"]}
+    rev = _revise(client, {"source_id": part["bass"]["source_id"], "action": "replace",
+                           "instrument": "cello"})  # fmt: skip
+    assert rev["parts"][0]["slug"] == "cello"
+    view = _accepted(client, rev["id"], 4)
+    assert [t["name"] for t in view["tracks"]] == ["Piano", "Violin", "Cello", "Drums"]
+
+    # 3. Strings added on their own track, aligned with the piece.
+    rev = _revise(client, {"source_id": part["piano"]["source_id"], "action": "add",
+                           "instrument": "strings"})  # fmt: skip
+    view = _accepted(client, rev["id"], 5)
+    assert view["tracks"][-1]["name"] == "Strings"
+    starts = {c["timeline_start"] - c["source_in"] for c in view["clips"]}
+    assert starts == {0}
+
+    # 4. Removing an instrument is removing its track; the others stay.
+    drums = next(t for t in view["tracks"] if t["name"] == "Drums")
+    client.delete(f"/api/project/tracks/{drums['id']}", headers=AUTH)
+    comps = client.get("/api/project/compositions", headers=AUTH).json()
+    assert {p["slug"] for p in comps[0]["parts"]} == {"piano", "violin", "cello", "strings"}
+
+    # Refusals are clear and change nothing.
+    r = client.post("/api/project/compositions/revise", headers=AUTH,
+                    json={"source_id": part["piano"]["source_id"], "action": "add",
+                          "instrument": "violin"})  # fmt: skip
+    assert r.status_code in {409, 422} and "already" in r.json()["detail"]

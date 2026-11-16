@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from xsample.project import ops
-from xsample.project.model import Project
+from xsample.project.model import Effects, Project
 from xsample.project.service import ProjectService
 from xsample.project.store import ProjectError
 from xsample.project.view import ProjectView
@@ -74,6 +74,27 @@ class ClipMove(_P):
     timeline_start: int = Field(ge=0)
 
 
+class TrackPan(_P):
+    track_id: str = Id
+    pan: float = Field(ge=-1.0, le=1.0)
+
+
+class TrackEffects(_P):
+    track_id: str = Id
+    effects: Effects
+
+
+class ClipMix(_P):
+    clip_id: str = Id
+    gain: float | None = Field(default=None, ge=0.0, le=4.0)
+    fade_in: int | None = Field(default=None, ge=0)
+    fade_out: int | None = Field(default=None, ge=0)
+
+
+class MasterGain(_P):
+    gain: float = Field(ge=0.0, le=4.0)
+
+
 def _db(gain: float) -> str:
     return f"{20.0 * math.log10(gain):+.1f} dB" if gain > 0 else "silent (zero gain)"
 
@@ -113,6 +134,41 @@ def _gain(p: Project, a: TracksGain) -> str:
     for i in a.track_ids:
         ops.update_track(p, i, gain=a.gain)
     return _tracks(p, a.track_ids)
+
+
+def _pan(p: Project, a: TrackPan) -> str:
+    t = ops.update_track(p, a.track_id, pan=a.pan)
+    where = (
+        "centre" if t.pan == 0 else f"{abs(round(t.pan * 100))}% {'left' if t.pan < 0 else 'right'}"
+    )
+    return f"'{t.name}' is panned {where}"
+
+
+def _effects(p: Project, a: TrackEffects) -> str:
+    t = ops.update_track(p, a.track_id, effects=a.effects)
+    fx = t.effects
+    flags = (
+        ("reverb", fx.reverb.mix > 0),
+        ("delay", fx.delay.mix > 0),
+        ("compressor", fx.compressor.enabled),
+        ("EQ", any((fx.eq.low_db, fx.eq.mid_db, fx.eq.high_db))),
+    )
+    on = [n for n, v in flags if v]
+    return f"'{t.name}' effects: {', '.join(on) if on else 'none'}"
+
+
+def _clip_mix(p: Project, a: ClipMix) -> str:
+    c = ops.mix_clip(p, a.clip_id, a.gain, a.fade_in, a.fade_out)
+    rate = p.sample_rate
+    return (
+        f"clip at {c.timeline_start / rate:.1f} s: {_db(c.gain)}, fade in "
+        f"{c.fade_in / rate:.1f} s, fade out {c.fade_out / rate:.1f} s"
+    )
+
+
+def _master(p: Project, a: MasterGain) -> str:
+    ops.set_master(p, a.gain)
+    return f"master volume {_db(p.master.gain)}"
 
 
 def _rename(p: Project, a: TrackRename) -> str:
@@ -165,6 +221,10 @@ TOOLS: dict[str, Tool] = {
     "track.mute": Tool(TracksOn, _mute, "track mute"),
     "track.solo": Tool(TracksOn, _solo, "track solo"),
     "track.gain": Tool(TracksGain, _gain, "track gain"),
+    "track.pan": Tool(TrackPan, _pan, "track pan"),
+    "track.effects": Tool(TrackEffects, _effects, "track effects (EQ, compressor, delay, reverb)"),
+    "clip.mix": Tool(ClipMix, _clip_mix, "clip gain and fades"),
+    "master.gain": Tool(MasterGain, _master, "master volume"),
     "track.rename": Tool(TrackRename, _rename, "track name"),
     "track.add": Tool(TrackAdd, _add, "adds a track"),
     "track.remove": Tool(TrackRef, _remove, "removes a track and its clips (files are kept)"),

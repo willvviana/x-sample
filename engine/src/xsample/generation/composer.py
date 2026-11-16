@@ -125,6 +125,16 @@ class Spec:
     duration_s: float
     instruments: tuple[str, ...]
     seed: int
+    # Per instrument: which version of its part to write (0 = the original). A part's lines,
+    # patterns and timing depend only on the seed, the piece and its own variation, so one
+    # instrument can be rewritten while every other part stays note for note the same.
+    variations: tuple[tuple[str, int], ...] = ()
+    # (chords, theme, second) fixed by an earlier version of the piece, so that adding or
+    # replacing an instrument does not hand the melody to another one.
+    roles: tuple[str | None, str | None, str | None] | None = None
+
+    def variation(self, slug: str | None) -> int:
+        return dict(self.variations).get(slug or "", 0)
 
     def check(self) -> None:
         if self.style not in STYLES:
@@ -138,6 +148,10 @@ class Spec:
         unknown = [i for i in self.instruments if i not in INSTRUMENTS]
         if unknown or not self.instruments or len(set(self.instruments)) != len(self.instruments):
             raise CompositionError("Choose instruments from: " + ", ".join(INSTRUMENTS))
+        if self.roles is not None and any(
+            r is not None and r not in self.instruments for r in self.roles
+        ):
+            raise CompositionError("A fixed role names an instrument that is not in the piece")
 
 
 @dataclass(frozen=True)
@@ -393,16 +407,25 @@ class Composer:
         self.chords = pick(("piano", "guitar", "synth", "strings"))
         self.theme = pick(("piano", "guitar", "flute", "violin", "cello", "synth", "strings"))
         pad_chords = self.chords in ("synth", "strings")
-        self.second = next(
+        self.second: str | None = next(
             (i for i in ("violin", "flute", "cello", "strings", "guitar")
              if i in chosen and i != self.theme and not (pad_chords and i == self.chords)),
             None,
         )  # fmt: skip
+        if spec.roles is not None:
+            fixed = dict(zip(("chords", "theme", "second"), spec.roles, strict=True))
+            self.chords = fixed["chords"] if fixed["chords"] is not None else self.chords
+            self.theme = fixed["theme"] if fixed["theme"] is not None else self.theme
+            if fixed["second"] is not None:
+                self.second = fixed["second"]
+            elif self.second in (self.theme, self.chords):
+                self.second = None
         self.swing8 = 0.14 if spec.style == "jazz" else 0.0
         self.parts: dict[str, Part] = {}
         for index, slug in enumerate(chosen):
-            part = Part(self.clock, spec.seed * 100 + index + 1,
-                        DRUM_CHANNEL if slug == "drums" else 0, self.swing8)  # fmt: skip
+            v = spec.variation(slug)
+            seed = spec.seed * 100 + index + 1 + 7919 * v
+            part = Part(self.clock, seed, DRUM_CHANNEL if slug == "drums" else 0, self.swing8)
             info = INSTRUMENTS[slug]
             for controller, value in ((7, 100), (10, info["pan"]), (91, info["reverb"]),
                                       (93, 0), (11, 127)):  # fmt: skip
@@ -416,23 +439,45 @@ class Composer:
 
     # --- melodic material ---------------------------------------------------------------------
     def _rng(self, name: str) -> random.Random:
-        return random.Random(f"{self.spec.seed}:{name}")  # noqa: S311 - musical variation
+        """The random source of one melodic line; a new version of the instrument that plays
+        the line gets a new line."""
+        owner = {"theme": self.theme, "variation": self.theme, "outro": self.theme,
+                 "counter": self.second, "entry": self.second, "build": self.second,
+                 "calm": self.second}.get(name, self.second or self.theme)  # fmt: skip
+        v = self.spec.variation(owner)
+        key = f"{self.spec.seed}:{name}" if v == 0 else f"{self.spec.seed}:{name}:v{v}"
+        return random.Random(key)  # noqa: S311 - musical variation
 
-    def _write_material(self) -> None:
-        spec, top = self.spec, self.top
-        rng = self._rng("theme")
-        palette = PALETTES[spec.mode]
-        body = next(s for s in self.sections if s.role == "theme")
-        n = max(body.bars, 8) if body.bars >= 8 else body.bars
+    def _var(self, slug: str) -> int:
+        return self.spec.variation(slug)
+
+    def _motif(self, rng: random.Random, n: int) -> tuple[list[str], list[int]]:
+        """Rhythms and contour of the theme, drawn from `rng`."""
         first = rng.choice("ach")
         rhythms = [first, rng.choice("bfi"), first, rng.choice("be"),
                    rng.choice("hc" + first), rng.choice("cda"), rng.choice("dia"), "e"]  # fmt: skip
         shape = [3, 0, -4, -5, 5, 1, -2, 0]
         for bar in (1, 2, 5, 6):
             shape[bar] += rng.choice((-2, 0, 0, 2))
-        harmony = body.harmony if body.bars < 8 else palette["theme"]
         if n < 8:
             rhythms, shape = [*rhythms[: n - 1], "e"], [*shape[: n - 1], 0]
+        return rhythms, shape
+
+    def _write_material(self) -> None:
+        spec, top = self.spec, self.top
+        palette = PALETTES[spec.mode]
+        body = next(s for s in self.sections if s.role == "theme")
+        n = max(body.bars, 8) if body.bars >= 8 else body.bars
+        harmony = body.harmony if body.bars < 8 else palette["theme"]
+        # The climax line follows the original theme's rhythm, whoever plays the theme now,
+        # so a new version of the theme instrument leaves the climax instrument unchanged.
+        original = random.Random(f"{spec.seed}:theme")  # noqa: S311 - musical variation
+        base_rhythms, base_shape = self._motif(original, n)
+        if spec.variation(self.theme) == 0:
+            rng, rhythms, shape = original, base_rhythms, base_shape
+        else:
+            rng = self._rng("theme")
+            rhythms, shape = self._motif(rng, n)
         self.theme_rhythms, self.theme_shape = rhythms, shape
         targets = [top + s for s in shape]
         self.line_theme = write_line(rng, spec, harmony, rhythms, targets, top - 8, top + 10)
@@ -441,8 +486,9 @@ class Composer:
             varied[1], varied[5] = rng.choice("ad"), rng.choice("hi")
         self.line_variation = write_line(self._rng("variation"), spec, harmony, varied, targets,
                                          top - 8, top + 10)  # fmt: skip
-        self.line_peak = write_line(self._rng("peak"), spec, palette["peak"], rhythms,
-                                    [t + 12 for t in targets], top + 4, top + 22)  # fmt: skip
+        peak_targets = [top + 12 + b for b in base_shape]
+        self.line_peak = write_line(self._rng("peak"), spec, palette["peak"], base_rhythms,
+                                    peak_targets, top + 4, top + 22)  # fmt: skip
 
         def up(rel: list[int]) -> list[int]:
             return [top + r for r in rel]
@@ -551,8 +597,15 @@ class Composer:
                  "interlude": 58}  # fmt: skip
         pattern = {"intro": "arp", "outro": "arp", "interlude": "arp", "development": "broken",
                    "bridge": "broken", "build": "build", "peak": "peak"}  # fmt: skip
+        alt = (
+            None,
+            {"ballad": "broken", "broken": "ballad"},
+            {"ballad": "arp", "broken": "ballad", "arp": "broken"},
+        )[self._var(slug) % 3]
         for s in self.sections:
             kind = pattern.get(s.texture, "ballad")
+            if alt is not None and s.texture not in ("build", "peak"):
+                kind = alt.get(kind, kind)
             if style == "ambient":
                 kind = {"ballad": "broken", "peak": "broken", "build": "arp"}.get(kind, kind)
             elif style == "jazz" and kind == "ballad":
@@ -629,6 +682,7 @@ class Composer:
     def _pad(self, slug: str, lead: bool) -> None:
         """Held chords on strings or a synthesizer; quiet under a theme, full at the climax."""
         part, tonic = self.parts[slug], self.spec.tonic
+        spread = self._var(slug) % 2 == 1  # another version: the voicing opened up
         level = {"counter": 46, "development": 52, "build": 56, "peak": 78, "resolution": 46,
                  "bridge": 52, "variation": 48, "outro": 42}  # fmt: skip
         if lead:
@@ -640,6 +694,8 @@ class Composer:
             for chord, ab, beats, bar in segments(s):
                 vel = level[s.texture] + (5 * bar if s.role == "build" else 0)
                 tones = voicing(tonic, chord)
+                if spread:
+                    tones = [tones[0], tones[2], tones[1] + 12, tones[3]]
                 for pitch in tones[1:] if not lead else tones:
                     part.add(ab, beats, pitch + lift, vel, overlap=0.06)
                 if lead:
@@ -656,6 +712,7 @@ class Composer:
         for s in self.sections:
             if s.texture in ("intro", "theme", "interlude", "build", "outro"):
                 continue
+            order = ([0, 2, 1, 3, 2, 1, 3, 2], [0, 1, 2, 3, 2, 1, 2, 3])[self._var("guitar") % 2]
             for chord, ab, beats, _bar in segments(s):
                 v = voicing(tonic, chord)
                 if s.role == "peak":
@@ -664,7 +721,7 @@ class Composer:
                             for k, pitch in enumerate(v):
                                 part.add(ab + offset, length, pitch, 72, late=0.012 * k)
                 else:
-                    for i, k in enumerate([0, 2, 1, 3, 2, 1, 3, 2][: int(beats * 2)]):
+                    for i, k in enumerate(order[: int(beats * 2)]):
                         part.add(ab + i * 0.5, 1.0, v[k], 58 + (4 if i % 4 == 0 else 0))
 
     def _low_line(self, slug: str) -> None:
@@ -678,7 +735,8 @@ class Composer:
             for chord, ab, beats, bar in segments(s):
                 root = low_root(tonic, chord) + 12
                 vel = level[s.texture] + (4 * bar if s.role == "build" else 0)
-                if beats == 4 and s.role in ("development", "peak"):
+                moving = self._var(slug) % 2 == 1 and s.role not in ("resolution", "outro")
+                if beats == 4 and (moving or s.role in ("development", "peak")):
                     part.sing(ab, 3, root, vel)
                     part.sing(ab + 3, 1, root + 7, vel - 8)
                 else:
@@ -693,10 +751,14 @@ class Composer:
         by_texture = {"theme": "a", "counter": "rnb", "development": "dev", "build": "build",
                       "peak": "peak", "resolution": "a", "outro": "outro", "bridge": "a",
                       "variation": "rnb", "interlude": "outro"}  # fmt: skip
+        swap = ({}, {"a": "rnb", "rnb": "dev", "dev": "a"}, {"a": "dev", "rnb": "a", "dev": "rnb"})[
+            self._var("bass") % 3
+        ]
         for index, s in enumerate(self.sections):
             kind = by_texture.get(s.texture)
             if kind is None:
                 continue
+            kind = swap.get(kind, kind)
             if style == "ambient":
                 kind = "outro"
             elif style == "jazz" and kind not in ("outro", "build"):
@@ -754,6 +816,10 @@ class Composer:
                       "bridge": "b", "variation": "a"}  # fmt: skip
         if style == "pop":
             by_texture["theme"] = "a"
+        if self._var("drums") % 2 == 1:  # another version: the grooves trade places
+            by_texture.update({"counter": "b", "development": "a", "bridge": "a", "variation": "b"})
+        if self._var("drums") % 3 == 2:
+            by_texture.setdefault("theme", "b")
 
         def hit(ab: float, pitch: int, velocity: float) -> None:
             late = swing16 * self.clock.beat if round(ab * 4) % 2 == 1 else 0.0

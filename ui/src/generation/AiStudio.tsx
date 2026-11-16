@@ -135,7 +135,7 @@ export function AiStudio({ client, project, preferredSourceId, onChanged, onErro
 
   const regenerate = (take: Take) => {
     // A composition is made again from Create, where its brief is.
-    if (take.engine === "composer") return;
+    if (take.engine === "composer" || take.task === "composition_revision") return;
     start({
       ...base(take.task),
       engine: take.engine,
