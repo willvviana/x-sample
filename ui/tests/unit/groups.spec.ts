@@ -42,7 +42,7 @@ function stem(id: string, parent: string, run: string, name: string, model = "m"
   } as Source;
 }
 
-const track = (id: string): Track => ({ id, name: id, muted: false, solo: false, gain: 1 });
+const track = (id: string): Track => ({ id, name: id, muted: false, solo: false, gain: 1, pan: 0 });
 const clip = (id: string, trackId: string, sourceId: string): Clip => ({
   id,
   track_id: trackId,
@@ -51,6 +51,9 @@ const clip = (id: string, trackId: string, sourceId: string): Clip => ({
   timeline_start: 0,
   duration: 100,
   time_map: [],
+  gain: 1,
+  fade_in: 0,
+  fade_out: 0,
 });
 
 // One original on its own track, two stems of run A on two tracks, one stem of run B (another

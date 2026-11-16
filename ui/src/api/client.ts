@@ -230,9 +230,26 @@ export class EngineClient {
   }
   patchTrack(
     id: string,
-    body: { name?: string; muted?: boolean; solo?: boolean; gain?: number },
+    body: {
+      name?: string;
+      muted?: boolean;
+      solo?: boolean;
+      gain?: number;
+      pan?: number;
+      effects?: ProjectView["tracks"][number]["effects"];
+    },
   ): Promise<ProjectView> {
     return this.patch(`/api/project/tracks/${encodeURIComponent(id)}`, body);
+  }
+  setMaster(gain: number): Promise<ProjectView> {
+    return this.patch("/api/project/master", { gain });
+  }
+  /** Level and fades (in samples) of one clip. */
+  mixClip(
+    id: string,
+    body: { gain?: number; fade_in?: number; fade_out?: number },
+  ): Promise<ProjectView> {
+    return this.patch(`/api/project/clips/${encodeURIComponent(id)}/mix`, body);
   }
   deleteTrack(id: string): Promise<ProjectView> {
     return this.del(`/api/project/tracks/${encodeURIComponent(id)}`);
@@ -352,8 +369,10 @@ export class EngineClient {
     start?: number;
     end?: number;
     name?: string;
-    format?: "wav" | "flac";
-    subtype?: "PCM_16" | "PCM_24" | "FLOAT";
+    format?: "wav" | "flac" | "mp3";
+    subtype?: "PCM_16" | "PCM_24" | "FLOAT" | "MP3_192" | "MP3_320";
+    /** Master the export to this loudness (LUFS) under a -1 dBTP ceiling. */
+    master_lufs?: number;
   }): Promise<Job> {
     return this.post("/api/project/exports", body);
   }

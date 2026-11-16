@@ -332,6 +332,40 @@ export interface paths {
     patch: operations["patch_track_api_project_tracks__track_id__patch"];
     trace?: never;
   };
+  "/api/project/master": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Patch Master */
+    patch: operations["patch_master_api_project_master_patch"];
+    trace?: never;
+  };
+  "/api/project/clips/{clip_id}/mix": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Mix Clip */
+    patch: operations["mix_clip_api_project_clips__clip_id__mix_patch"];
+    trace?: never;
+  };
   "/api/project/clips/{clip_id}/trim": {
     parameters: {
       query?: never;
@@ -1639,6 +1673,30 @@ export interface components {
       time_map: components["schemas"]["Anchor"][];
       /** Link Id */
       link_id?: string | null;
+      /**
+       * Gain
+       * @default 1
+       */
+      gain: number;
+      /**
+       * Fade In
+       * @default 0
+       */
+      fade_in: number;
+      /**
+       * Fade Out
+       * @default 0
+       */
+      fade_out: number;
+    };
+    /** ClipMixPatch */
+    ClipMixPatch: {
+      /** Gain */
+      gain?: number | null;
+      /** Fade In */
+      fade_in?: number | null;
+      /** Fade Out */
+      fade_out?: number | null;
     };
     /**
      * CompositionRequest
@@ -1665,6 +1723,29 @@ export interface components {
       /** Seed */
       seed?: number | null;
     };
+    /** Compressor */
+    Compressor: {
+      /**
+       * Enabled
+       * @default false
+       */
+      enabled: boolean;
+      /**
+       * Threshold Db
+       * @default -18
+       */
+      threshold_db: number;
+      /**
+       * Ratio
+       * @default 3
+       */
+      ratio: number;
+      /**
+       * Makeup Db
+       * @default 0
+       */
+      makeup_db: number;
+    };
     /** ContourPoint */
     ContourPoint: {
       /** Position */
@@ -1680,6 +1761,24 @@ export interface components {
       cores: number | null;
       /** Threads */
       threads: number | null;
+    };
+    /** Delay */
+    Delay: {
+      /**
+       * Mix
+       * @default 0
+       */
+      mix: number;
+      /**
+       * Time Ms
+       * @default 350
+       */
+      time_ms: number;
+      /**
+       * Feedback
+       * @default 0.35
+       */
+      feedback: number;
     };
     /**
      * Derivation
@@ -1800,6 +1899,16 @@ export interface components {
        */
       evaluated: boolean;
     };
+    /**
+     * Effects
+     * @description A track's effect chain, in this order (`audio/effects.py`). The defaults change nothing.
+     */
+    Effects: {
+      eq?: components["schemas"]["Equaliser"];
+      compressor?: components["schemas"]["Compressor"];
+      delay?: components["schemas"]["Delay"];
+      reverb?: components["schemas"]["Reverb"];
+    };
     /** EngineInfo */
     EngineInfo: {
       /** Id */
@@ -1818,6 +1927,24 @@ export interface components {
       version: string;
       /** Device */
       device: string;
+    };
+    /** Equaliser */
+    Equaliser: {
+      /**
+       * Low Db
+       * @default 0
+       */
+      low_db: number;
+      /**
+       * Mid Db
+       * @default 0
+       */
+      mid_db: number;
+      /**
+       * High Db
+       * @default 0
+       */
+      high_db: number;
     };
     /** Estimate */
     Estimate: {
@@ -1878,13 +2005,15 @@ export interface components {
        * @default wav
        * @enum {string}
        */
-      format: "wav" | "flac";
+      format: "wav" | "flac" | "mp3";
       /**
        * Subtype
        * @default PCM_24
        * @enum {string}
        */
-      subtype: "PCM_16" | "PCM_24" | "FLOAT";
+      subtype: "PCM_16" | "PCM_24" | "FLOAT" | "MP3_192" | "MP3_320";
+      /** Master Lufs */
+      master_lufs?: number | null;
     };
     /** ExportVerdict */
     ExportVerdict: {
@@ -2333,6 +2462,19 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** Master */
+    Master: {
+      /**
+       * Gain
+       * @default 1
+       */
+      gain: number;
+    };
+    /** MasterPatch */
+    MasterPatch: {
+      /** Gain */
+      gain: number;
+    };
     /**
      * Media
      * @description Re-creatable decoded working copy of a source at the project rate.
@@ -2699,6 +2841,7 @@ export interface components {
        * @default
        */
       lyrics: string;
+      master?: components["schemas"]["Master"];
     };
     /** PromotionOut */
     PromotionOut: {
@@ -2848,6 +2991,19 @@ export interface components {
        * @default true
        */
       linked: boolean;
+    };
+    /** Reverb */
+    Reverb: {
+      /**
+       * Mix
+       * @default 0
+       */
+      mix: number;
+      /**
+       * Size
+       * @default 0.5
+       */
+      size: number;
     };
     /** RhythmOut */
     RhythmOut: {
@@ -3525,6 +3681,12 @@ export interface components {
        * @default 1
        */
       gain: number;
+      /**
+       * Pan
+       * @default 0
+       */
+      pan: number;
+      effects?: components["schemas"]["Effects"];
     };
     /** TrackCreate */
     TrackCreate: {
@@ -3541,6 +3703,9 @@ export interface components {
       solo?: boolean | null;
       /** Gain */
       gain?: number | null;
+      /** Pan */
+      pan?: number | null;
+      effects?: components["schemas"]["Effects"] | null;
     };
     /** TrimRequest */
     TrimRequest: {
@@ -4234,6 +4399,74 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["TrackPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  patch_master_api_project_master_patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MasterPatch"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  mix_clip_api_project_clips__clip_id__mix_patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        clip_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ClipMixPatch"];
       };
     };
     responses: {

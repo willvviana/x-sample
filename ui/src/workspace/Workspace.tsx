@@ -23,6 +23,7 @@ import { useSeparation } from "../separation/useSeparation";
 import { redactPaths } from "../separation/phase";
 import { assessPlayback, describe, healthMap } from "./health";
 import { usePlayable } from "./usePlayable";
+import { ClipMixBar } from "./MixControls";
 import { useMixer } from "./useMixer";
 import type { MixPatch } from "./mixer";
 import { TrackList } from "./TracksPanel";
@@ -192,6 +193,8 @@ export function Workspace({
     [assessment, refusal],
   );
   const [together, setTogether] = useState(true);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>("wav");
+  const [exportMaster, setExportMaster] = useState(false);
   const activeClip = useMemo(() => {
     if (!project) return undefined;
     if (selection) {
@@ -668,6 +671,32 @@ export function Workspace({
                   data-testid="monitor-volume"
                 />
               </label>
+              <select
+                aria-label="Format of the exported mix"
+                value={exportFormat}
+                onChange={(e) => {
+                  setExportFormat(e.target.value as ExportFormat);
+                }}
+                data-testid="export-format"
+              >
+                <option value="wav">WAV 24-bit</option>
+                <option value="flac">FLAC 24-bit</option>
+                <option value="mp3">MP3 320 kbit/s</option>
+              </select>
+              <label
+                className="check small"
+                title="Raises or lowers the export to -14 LUFS and keeps true peaks under -1 dBTP with a limiter when needed. The project is not changed."
+              >
+                <input
+                  type="checkbox"
+                  checked={exportMaster}
+                  onChange={(e) => {
+                    setExportMaster(e.target.checked);
+                  }}
+                  data-testid="export-master"
+                />
+                Master to −14 LUFS
+              </label>
               <button
                 type="button"
                 className="secondary"
@@ -678,11 +707,14 @@ export function Workspace({
                       kind: "selection",
                       start: 0,
                       end: total,
-                      name: `${project.name} mix`,
+                      name: `${project.name} ${exportMaster ? "master" : "mix"}`,
+                      format: exportFormat,
+                      subtype: exportFormat === "mp3" ? "MP3_320" : "PCM_24",
+                      ...(exportMaster ? { master_lufs: -14 } : {}),
                     }),
                   );
                 }}
-                title="Export the whole timeline as 24-bit WAV. It appears under Samples, in Exports."
+                title="Export the whole timeline. It appears under Samples, in Exports, with its measured loudness."
                 data-testid="export-mix"
               >
                 Export mix
@@ -781,6 +813,16 @@ export function Workspace({
                 }}
                 onLink={(ids) => {
                   void apply(() => client.linkClips(ids));
+                }}
+              />
+              <ClipMixBar
+                clip={activeClip}
+                rate={project.sample_rate}
+                disabled={busy}
+                onChange={(body) => {
+                  if (!activeClip) return;
+                  if (playback.playing) playback.stop();
+                  void apply(() => client.mixClip(activeClip.id, body));
                 }}
               />
               <EditBar
@@ -889,6 +931,8 @@ export function Workspace({
     </div>
   );
 }
+
+type ExportFormat = "wav" | "flac" | "mp3";
 
 function EditBar(props: {
   disabled: boolean;

@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from xsample.project.model import Effects
 from xsample.project.view import ProjectView
 
 BackendState = Literal["available", "unavailable", "unknown"]
@@ -178,6 +179,18 @@ class TrackPatch(_Req):
     muted: bool | None = None
     solo: bool | None = None
     gain: float | None = Field(default=None, ge=0.0, le=4.0)
+    pan: float | None = Field(default=None, ge=-1.0, le=1.0)
+    effects: Effects | None = None  # the whole chain; the defaults switch everything off
+
+
+class ClipMixPatch(_Req):
+    gain: float | None = Field(default=None, ge=0.0, le=4.0)
+    fade_in: Sample | None = None
+    fade_out: Sample | None = None
+
+
+class MasterPatch(_Req):
+    gain: float = Field(ge=0.0, le=4.0)
 
 
 class TrimRequest(_Req):
@@ -256,8 +269,11 @@ class ExportRequest(_Req):
     start: Sample | None = None
     end: Sample | None = None
     name: str | None = Field(default=None, max_length=120)
-    format: Literal["wav", "flac"] = "wav"
-    subtype: Literal["PCM_16", "PCM_24", "FLOAT"] = "PCM_24"
+    format: Literal["wav", "flac", "mp3"] = "wav"
+    subtype: Literal["PCM_16", "PCM_24", "FLOAT", "MP3_192", "MP3_320"] = "PCM_24"
+    # Loudness target for a master of the export (gain and, if needed, a limiter under
+    # -1 dBTP). None exports the mix as it is.
+    master_lufs: float | None = Field(default=None, ge=-30.0, le=-8.0)
 
 
 class PeaksOut(BaseModel):

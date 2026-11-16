@@ -129,12 +129,26 @@ def build_router(state: EngineState) -> APIRouter:
 
     @api.patch("/project/tracks/{track_id}", response_model=ProjectView, tags=["editing"])
     def patch_track(track_id: str, req: schemas.TrackPatch) -> ProjectView:
-        svc.edit(lambda p: ops.update_track(p, track_id, req.name, req.muted, req.solo, req.gain))
+        svc.edit(
+            lambda p: ops.update_track(
+                p, track_id, req.name, req.muted, req.solo, req.gain, req.pan, req.effects
+            )
+        )
         return svc.view_required()
 
     @api.delete("/project/tracks/{track_id}", response_model=ProjectView, tags=["editing"])
     def delete_track(track_id: str) -> ProjectView:
         svc.edit(lambda p: ops.remove_track(p, track_id))
+        return svc.view_required()
+
+    @api.patch("/project/master", response_model=ProjectView, tags=["editing"])
+    def patch_master(req: schemas.MasterPatch) -> ProjectView:
+        svc.edit(lambda p: ops.set_master(p, req.gain))
+        return svc.view_required()
+
+    @api.patch("/project/clips/{clip_id}/mix", response_model=ProjectView, tags=["editing"])
+    def mix_clip(clip_id: str, req: schemas.ClipMixPatch) -> ProjectView:
+        svc.edit(lambda p: ops.mix_clip(p, clip_id, req.gain, req.fade_in, req.fade_out))
         return svc.view_required()
 
     @api.post("/project/clips/{clip_id}/trim", response_model=ProjectView, tags=["editing"])
@@ -404,6 +418,7 @@ def build_router(state: EngineState) -> APIRouter:
                 "name": req.name or default_name,
                 "format": req.format,
                 "subtype": req.subtype,
+                "master_lufs": req.master_lufs,
                 "describe": {"kind": req.kind, "sample": req.sample_id, "sources": contained},
             },
         )

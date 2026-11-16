@@ -77,8 +77,9 @@ class ExportParams(_Params):
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     name: str = Field(min_length=1, max_length=120)
-    format: Literal["wav", "flac"]
-    subtype: Literal["PCM_16", "PCM_24", "FLOAT"]
+    format: Literal["wav", "flac", "mp3"]
+    subtype: Literal["PCM_16", "PCM_24", "FLOAT", "MP3_192", "MP3_320"]
+    master_lufs: float | None = Field(default=None, ge=-30.0, le=-8.0)
     describe: dict[str, Any] = Field(default_factory=dict)
 
 

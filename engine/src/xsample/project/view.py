@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from xsample.project import layout
 from xsample.project.integrity import stem_problem
@@ -13,6 +13,7 @@ from xsample.project.model import (
     Clip,
     Derivation,  # noqa: F401  (pydantic resolves SourceView.derived in this namespace)
     ExportRecord,
+    Master,
     Project,
     Sample,
     Source,
@@ -52,6 +53,7 @@ class ProjectView(BaseModel):
     issues: list[str]
     undo: UndoView = UndoView()
     lyrics: str = ""
+    master: Master = Field(default_factory=Master)
 
 
 def source_status(
@@ -95,6 +97,7 @@ def build_view(
         recovered_from_backup=recovered,
         format_version=project.format_version,
         lyrics=project.lyrics,
+        master=project.master,
         id=project.id,
         name=project.name,
         sample_rate=project.sample_rate,

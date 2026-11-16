@@ -30,6 +30,7 @@ const track = (id: string, over: Partial<Track> = {}): Track => ({
   muted: false,
   solo: false,
   gain: 1,
+  pan: 0,
   ...over,
 });
 const clip = (id: string, trackId: string, sourceId: string): Clip => ({
@@ -40,6 +41,9 @@ const clip = (id: string, trackId: string, sourceId: string): Clip => ({
   timeline_start: 0,
   duration: 10,
   time_map: [],
+  gain: 1,
+  fade_in: 0,
+  fade_out: 0,
 });
 const stemInfo = (id: string, status: Stem["integrity"]["status"], detail: string | null): Stem =>
   ({ id, integrity: { status, detail, content_verified: false } }) as Stem;

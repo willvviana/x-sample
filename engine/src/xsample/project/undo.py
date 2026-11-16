@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from xsample.project.model import (
     AnalysisCorrections,
     Clip,
+    Master,
     Project,
     Sample,
     Track,
@@ -29,9 +30,9 @@ from xsample.project.model import (
 UNDO_FILE = "project.json.undo"
 UNDO_VERSION = 1
 MAX_STEPS = 100
-EDITABLE = ("name", "tracks", "clips", "samples", "analysis")
+EDITABLE = ("name", "tracks", "clips", "samples", "analysis", "master")
 # Dragging a fader sends many small updates; they are one step.
-COALESCE = frozenset({"track.update"})
+COALESCE = frozenset({"track.update", "clip.mix", "master.update"})
 
 
 class Step(BaseModel):
@@ -67,6 +68,7 @@ _ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "clips": TypeAdapter(list[Clip]),
     "samples": TypeAdapter(list[Sample]),
     "analysis": TypeAdapter(dict[str, AnalysisCorrections]),
+    "master": TypeAdapter(Master),
 }
 
 
@@ -76,7 +78,8 @@ def apply_state(p: Project, state: dict[str, Any]) -> Project:
     candidate = p.model_copy(deep=True)
     try:
         for key in EDITABLE:
-            setattr(candidate, key, _ADAPTERS[key].validate_python(state[key]))
+            if key in state:  # a step stored by an older engine has no master: keep it
+                setattr(candidate, key, _ADAPTERS[key].validate_python(state[key]))
     except ValidationError as exc:
         raise StaleStep(str(exc.errors(include_url=False)[0]["msg"])) from exc
     problems = integrity_problems(candidate)
@@ -138,7 +141,7 @@ class UndoStacks:
         ):
             entry = after.history[-1]
             label = entry.operation
-            target = str(entry.params.get("track", ""))
+            target = str(entry.params.get("track") or entry.params.get("clip") or entry.operation)
         top = self.undo[-1] if self.undo else None
         merge = (
             top is not None

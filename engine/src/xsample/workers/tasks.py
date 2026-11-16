@@ -168,6 +168,7 @@ def export_audio(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
         ctx.progress,
         ctx.cancelled,
         params.get("describe", {}),
+        params.get("master_lufs"),
     )
 
 

@@ -7,10 +7,35 @@ import type { ProjectView } from "../api/client";
 // a solo, so the tracks that are not soloed stay silent too.
 
 export type Track = ProjectView["tracks"][number];
+/** A track's whole effect chain (the engine's `Effects`, with every field present). */
+export interface Effects {
+  eq: { low_db: number; mid_db: number; high_db: number };
+  compressor: { enabled: boolean; threshold_db: number; ratio: number; makeup_db: number };
+  delay: { mix: number; time_ms: number; feedback: number };
+  reverb: { mix: number; size: number };
+}
 export interface MixPatch {
   muted?: boolean;
   solo?: boolean;
   gain?: number;
+  pan?: number;
+  effects?: Effects;
+}
+
+/** The mixer queue's id for the master gain (sent to its own route, not a track). */
+export const MASTER = "__master__";
+
+export const NEUTRAL_EFFECTS: Effects = {
+  eq: { low_db: 0, mid_db: 0, high_db: 0 },
+  compressor: { enabled: false, threshold_db: -18, ratio: 3, makeup_db: 0 },
+  delay: { mix: 0, time_ms: 350, feedback: 0.35 },
+  reverb: { mix: 0, size: 0.5 },
+};
+
+export function formatPan(pan: number): string {
+  const amount = Math.round(Math.abs(pan) * 100);
+  if (amount === 0) return "centre";
+  return `${amount.toString()}% ${pan < 0 ? "left" : "right"}`;
 }
 
 export const MIN_DB = -60; // the slider's lowest position means gain 0 (silence)
@@ -170,4 +195,25 @@ export function overlayTracks(
     }
     return merged;
   });
+}
+
+/** The track's effects with the engine's defaults for anything it did not send. */
+export function effectsOf(track: Pick<Track, "effects">): Effects {
+  const fx = track.effects;
+  return {
+    eq: { ...NEUTRAL_EFFECTS.eq, ...fx?.eq },
+    compressor: { ...NEUTRAL_EFFECTS.compressor, ...fx?.compressor },
+    delay: { ...NEUTRAL_EFFECTS.delay, ...fx?.delay },
+    reverb: { ...NEUTRAL_EFFECTS.reverb, ...fx?.reverb },
+  };
+}
+
+/** One line that says which effects of a track are switched on. */
+export function effectsSummary(fx: Effects): string {
+  const on: string[] = [];
+  if (fx.eq.low_db !== 0 || fx.eq.mid_db !== 0 || fx.eq.high_db !== 0) on.push("EQ");
+  if (fx.compressor.enabled) on.push("compressor");
+  if (fx.delay.mix > 0) on.push("delay");
+  if (fx.reverb.mix > 0) on.push("reverb");
+  return on.length === 0 ? "Effects: none" : `Effects: ${on.join(", ")}`;
 }

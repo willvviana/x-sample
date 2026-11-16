@@ -1386,3 +1386,50 @@ select {
   width: 100%;
   accent-color: var(--accent);
 }
+
+.mixer.master {
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.pan {
+  width: 90px;
+}
+.pan-readout {
+  min-width: 9ch;
+  font-variant-numeric: tabular-nums;
+}
+.fx {
+  flex: 1 1 100%;
+}
+.fx summary {
+  cursor: pointer;
+  font-size: 0.9em;
+}
+.fx-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
+}
+.fx-grid fieldset {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.fx-slider {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  font-size: 0.85em;
+}
+.fx-slider input {
+  width: 100%;
+  min-width: 0;
+}
+.fx-slider output {
+  font-variant-numeric: tabular-nums;
+}

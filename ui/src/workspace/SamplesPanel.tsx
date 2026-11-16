@@ -138,6 +138,9 @@ export function SamplesPanel({ client, project, playhead, onPreview, onChanged, 
                 {formatDuration(e.frames, e.sample_rate)} · {e.subtype} ·{" "}
                 {(e.size_bytes / 1024).toFixed(0)} KiB
               </span>
+              <span className="muted small" data-testid="export-loudness">
+                {loudnessNote(e.processing.output ?? {})}
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -161,4 +164,15 @@ export function SamplesPanel({ client, project, playhead, onPreview, onChanged, 
       )}
     </section>
   );
+}
+
+/** Measured loudness of an export, as the engine recorded it (older exports have none). */
+function loudnessNote(output: Record<string, unknown>): string {
+  const loud = output.loudness as
+    { integrated_lufs?: number | null; true_peak_dbtp?: number | null } | null | undefined;
+  if (loud?.integrated_lufs == null) return "loudness not measured";
+  const peak =
+    loud.true_peak_dbtp == null ? "" : `, true peak ${loud.true_peak_dbtp.toFixed(1)} dBTP`;
+  const mastered = output.mastering ? "mastered · " : "";
+  return `${mastered}${loud.integrated_lufs.toFixed(1)} LUFS${peak}`;
 }

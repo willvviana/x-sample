@@ -1,5 +1,6 @@
 import type { EngineClient, ProjectView, Stem } from "../api/client";
 import { StemProvenance } from "../separation/StemProvenance";
+import { MasterStrip, PanControl, TrackEffects } from "./MixControls";
 import {
   dbToGain,
   formatDb,
@@ -38,6 +39,7 @@ export function TrackList({ client, project, apply, onMix, stems = [] }: Props) 
       <p className="small muted" role="status" data-testid="mix-summary">
         {summary.text}
       </p>
+      <MasterStrip gain={project.master?.gain ?? 1} onMix={onMix} />
       <ul className="track-list">
         {project.tracks.map((track) => (
           <li key={track.id} data-testid="track-item" data-track-id={track.id}>
@@ -63,13 +65,15 @@ export function TrackList({ client, project, apply, onMix, stems = [] }: Props) 
               Delete
             </button>
             <TrackStem stem={stemOf(track.id)} />
+            <TrackEffects track={track} onMix={onMix} />
           </li>
         ))}
       </ul>
       <p className="small muted">
         Mute silences a track. Solo plays only the soloed tracks (several may be soloed). A track
-        that is both muted and soloed stays silent. Gain is in decibels; the preview and the export
-        use the same mix.
+        that is both muted and soloed stays silent. Gain is in decibels. Pan turns down the opposite
+        side. Each track has an equaliser, a compressor, a delay and a reverb, applied in that order
+        after the track gain; the preview and the export use the same mix.
       </p>
     </section>
   );
@@ -127,6 +131,7 @@ function TrackMixer({
           {label}
         </output>
       </label>
+      <PanControl track={track} onMix={onMix} />
       <button
         type="button"
         className="secondary"

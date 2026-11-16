@@ -461,7 +461,7 @@ def test_a_take_is_previewed_accepted_edited_and_survives_reopen(
     new_clip = next(c for c in view["clips"] if c["track_id"] == track["id"])
     # Placed where the recording it accompanies starts, so the two stay in sync.
     assert new_clip["timeline_start"] == 24000 and new_clip["duration"] == 2 * RATE
-    assert view["format_version"] == FORMAT_VERSION == 6
+    assert view["format_version"] == FORMAT_VERSION == 7
 
     # The generated clip is ordinary project content: gain, move, undo.
     assert (

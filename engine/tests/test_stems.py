@@ -223,7 +223,7 @@ def test_older_projects_load_unchanged_and_are_written_as_the_current_format(
     assert view.sources[0].status == "ok" and view.sources[0].origin == "import"
     reopened.save()
     written = json.loads((root / layout.MANIFEST).read_text("utf-8"))
-    assert written["format_version"] == FORMAT_VERSION == 6
+    assert written["format_version"] == FORMAT_VERSION == 7
     assert written["sources"][0]["derived"] is None
     reopened.close()
 

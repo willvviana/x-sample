@@ -9,6 +9,8 @@ const NAMES: Record<string, string> = {
   "clip.move": "move clip",
   "clip.split": "split",
   "clip.delete": "remove clip",
+  "clip.mix": "clip level or fade",
+  "master.update": "master gain",
   "clip.link": "link clips",
   "clip.unlink": "unlink clips",
   "sample.slice": "slice to sample",

@@ -21,7 +21,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # unchanged (no links, nothing is linked by the upgrade) and are written back as 5.
 # 6: origin "generated" with `Source.generation` (what made an accepted take, ADR-0025) and
 # `Project.lyrics`. Additive: format 1-5 manifests load unchanged and are written back as 6.
-FORMAT_VERSION = 6
+# 7: mixing (ADR-0027): `Track.pan`, `Track.effects`, `Clip.gain`, `Clip.fade_in`,
+# `Clip.fade_out`, `Project.master`. Additive with neutral defaults: format 1-6 manifests
+# load unchanged, sound the same, and are written back as 7.
+FORMAT_VERSION = 7
 MAX_LYRICS = 20000
 MAX_CHORD_CORRECTIONS = 4000
 MAX_TAGS = 100
@@ -120,12 +123,51 @@ class Anchor(_M):
     timeline: int = Field(ge=0)
 
 
+class Equaliser(_M):
+    low_db: float = Field(default=0.0, ge=-18.0, le=18.0)  # shelf below about 250 Hz
+    mid_db: float = Field(default=0.0, ge=-18.0, le=18.0)  # wide bell around 1 kHz
+    high_db: float = Field(default=0.0, ge=-18.0, le=18.0)  # shelf above about 4 kHz
+
+
+class Compressor(_M):
+    enabled: bool = False
+    threshold_db: float = Field(default=-18.0, ge=-60.0, le=0.0)
+    ratio: float = Field(default=3.0, ge=1.0, le=20.0)
+    makeup_db: float = Field(default=0.0, ge=0.0, le=24.0)
+
+
+class Delay(_M):
+    mix: float = Field(default=0.0, ge=0.0, le=1.0)  # level of the echoes; 0 is off
+    time_ms: float = Field(default=350.0, ge=20.0, le=2000.0)
+    feedback: float = Field(default=0.35, ge=0.0, le=0.85)
+
+
+class Reverb(_M):
+    mix: float = Field(default=0.0, ge=0.0, le=1.0)  # level of the reverberation; 0 is off
+    size: float = Field(default=0.5, ge=0.0, le=1.0)  # 0.6 s to 3 s decay
+
+
+class Effects(_M):
+    """A track's effect chain, in this order (`audio/effects.py`). The defaults change nothing."""
+
+    eq: Equaliser = Field(default_factory=Equaliser)
+    compressor: Compressor = Field(default_factory=Compressor)
+    delay: Delay = Field(default_factory=Delay)
+    reverb: Reverb = Field(default_factory=Reverb)
+
+
+class Master(_M):
+    gain: float = Field(default=1.0, ge=0.0, le=4.0)
+
+
 class Track(_M):
     id: str
     name: str = Field(min_length=1, max_length=120)
     muted: bool = False
     solo: bool = False
     gain: float = Field(default=1.0, ge=0.0, le=4.0)
+    pan: float = Field(default=0.0, ge=-1.0, le=1.0)  # -1 left, 0 centre, 1 right
+    effects: Effects = Field(default_factory=Effects)
 
 
 class Clip(_M):
@@ -138,6 +180,10 @@ class Clip(_M):
     time_map: list[Anchor]
     # Clips sharing a link id are moved, trimmed and split together (ADR-0023). None: independent.
     link_id: str | None = Field(default=None, pattern=r"^lnk_[0-9a-f]{10}$")
+    gain: float = Field(default=1.0, ge=0.0, le=4.0)
+    # Fade lengths in samples, measured from the clip's own start and end.
+    fade_in: int = Field(default=0, ge=0)
+    fade_out: int = Field(default=0, ge=0)
 
     @property
     def timeline_end(self) -> int:
@@ -252,6 +298,7 @@ class Project(_M):
     history: list[HistoryEntry] = Field(default_factory=list)
     analysis: dict[str, AnalysisCorrections] = Field(default_factory=dict)
     lyrics: str = Field(default="", max_length=MAX_LYRICS)
+    master: Master = Field(default_factory=Master)
 
     @model_validator(mode="after")
     def _check_integrity(self) -> Project:

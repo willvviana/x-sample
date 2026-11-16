@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { EngineClient, ProjectView } from "../api/client";
-import { MixQueue, overlayTracks, type MixPatch } from "./mixer";
+import { MASTER, MixQueue, overlayTracks, type MixPatch } from "./mixer";
 
 interface Settled {
   patch: MixPatch;
@@ -17,7 +17,7 @@ export interface Mixer {
 }
 
 /**
- * Mute, solo and gain edits for the open project.
+ * Mute, solo, gain, pan, effect and master-gain edits for the open project.
  *
  * The page shows a change at once and keeps showing it until the engine's project (polled) has
  * caught up with the revision that included it, so a poll that was already in flight cannot flip a
@@ -44,7 +44,8 @@ export function useMixer(
     if (!projectId) return;
     settled.current = new Map();
     const q = new MixQueue(
-      (trackId, patch) => client.patchTrack(trackId, patch),
+      (trackId, patch) =>
+        trackId === MASTER ? client.setMaster(patch.gain ?? 1) : client.patchTrack(trackId, patch),
       () => {
         setVersion((v) => v + 1);
       },
@@ -82,7 +83,12 @@ export function useMixer(
     }
     layers.push(confirmed, queue.current?.pending() ?? new Map<string, MixPatch>());
     if (layers.every((l) => l.size === 0)) return server;
-    return { ...server, tracks: overlayTracks(server.tracks, layers) };
+    let master = server.master;
+    for (const layer of layers) {
+      const gain = layer.get(MASTER)?.gain;
+      if (gain !== undefined) master = { gain };
+    }
+    return { ...server, tracks: overlayTracks(server.tracks, layers), master };
     // `version` changes whenever the queue does; the queue itself is not React state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server, version]);

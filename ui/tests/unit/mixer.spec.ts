@@ -19,6 +19,7 @@ const track = (id: string, over: Partial<Track> = {}): Track => ({
   muted: false,
   solo: false,
   gain: 1,
+  pan: 0,
   ...over,
 });
 

@@ -10,11 +10,13 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from xsample.audio.render import RenderPlan, Segment
+from xsample.audio.render import Bus, RenderPlan, Segment
 from xsample.project import integrity, layout
 from xsample.project.model import (
     Clip,
+    Effects,
     HistoryEntry,
+    Master,
     Project,
     Sample,
     Source,
@@ -109,9 +111,19 @@ def update_track(
     muted: bool | None = None,
     solo: bool | None = None,
     gain: float | None = None,
+    pan: float | None = None,
+    effects: Effects | None = None,
 ) -> Track:
     t = track_by_id(p, track_id)
     changes: dict[str, Any] = {}
+    if pan is not None:
+        if not -1.0 <= pan <= 1.0:
+            raise ProjectError("Pan must be between -1 (left) and 1 (right)")
+        t.pan = pan
+        changes["pan"] = pan
+    if effects is not None:
+        t.effects = effects
+        changes["effects"] = effects.model_dump(mode="json")
     if name is not None:
         if not name.strip():
             raise ProjectError("Track name is empty")
@@ -130,6 +142,48 @@ def update_track(
         changes["gain"] = gain
     log(p, "track.update", track=track_id, **changes)
     return t
+
+
+def set_master(p: Project, gain: float) -> None:
+    if not 0.0 <= gain <= 4.0:
+        raise ProjectError("Master gain must be between 0 and 4")
+    p.master = Master(gain=gain)
+    log(p, "master.update", gain=gain)
+
+
+def mix_clip(
+    p: Project,
+    clip_id: str,
+    gain: float | None = None,
+    fade_in: int | None = None,
+    fade_out: int | None = None,
+) -> Clip:
+    """Level and fades of one clip. Fades may not be longer than the clip together."""
+    c = clip_by_id(p, clip_id)
+    changes: dict[str, Any] = {}
+    if gain is not None:
+        if not 0.0 <= gain <= 4.0:
+            raise ProjectError("Clip gain must be between 0 and 4")
+        c.gain = gain
+        changes["gain"] = gain
+    new_in = c.fade_in if fade_in is None else fade_in
+    new_out = c.fade_out if fade_out is None else fade_out
+    if new_in < 0 or new_out < 0:
+        raise ProjectError("A fade cannot be negative")
+    if new_in + new_out > c.duration:
+        raise ProjectError("The fades are longer than the clip")
+    if fade_in is not None:
+        c.fade_in = changes["fade_in"] = fade_in
+    if fade_out is not None:
+        c.fade_out = changes["fade_out"] = fade_out
+    log(p, "clip.mix", clip=clip_id, **changes)
+    return c
+
+
+def _fit_fades(c: Clip) -> None:
+    """After a clip got shorter: keep its fades inside it."""
+    c.fade_in = min(c.fade_in, c.duration)
+    c.fade_out = min(c.fade_out, c.duration - c.fade_in)
 
 
 def remove_track(p: Project, track_id: str) -> None:
@@ -211,6 +265,7 @@ def trim_clip(p: Project, clip_id: str, start: int, end: int, linked: bool = Tru
         new_in = timeline_to_source(m, start)
         m.source_in, m.timeline_start, m.duration = new_in, start, end - start
         m.time_map = unity_time_map(new_in, start, end - start)
+        _fit_fades(m)
     log(p, "clip.trim", clip=clip_id, start=start, end=end, clips=[m.id for m in members])
     return c
 
@@ -283,7 +338,12 @@ def split_clip(p: Project, clip_id: str, at: int, linked: bool = True) -> list[t
             duration=m.duration - left_dur,
             time_map=unity_time_map(right_in, at, m.duration - left_dur),
             link_id=right_link,
+            gain=m.gain,
+            # The cut itself gets no fade: the two halves still play as one.
+            fade_out=min(m.fade_out, m.duration - left_dur),
         )
+        m.fade_out = 0
+        m.fade_in = min(m.fade_in, left_dur)
         m.duration = left_dur
         m.time_map = unity_time_map(m.source_in, m.timeline_start, left_dur)
         m.link_id = left_link
@@ -562,6 +622,9 @@ def _segment(
     dur: int,
     gain: float,
     cached: bool = False,
+    bus: str = "",
+    fade_in: int = 0,
+    fade_out: int = 0,
 ) -> Segment:
     source = p.source(source_id)
     if source.media is None:
@@ -571,7 +634,9 @@ def _segment(
         raise ProjectError(f"Audio for '{source.original_name}' is missing; rebuild it first")
     if source.derived is not None:
         integrity.ensure_intact(root, source, cached=cached)  # never use a damaged stem
-    return Segment(str(path), source.media.channels, source_in, start, dur, gain)
+    return Segment(
+        str(path), source.media.channels, source_in, start, dur, gain, bus, fade_in, fade_out
+    )
 
 
 def source_plan(
@@ -584,11 +649,12 @@ def source_plan(
 
 
 def mix_plan(p: Project, root: Path, cached: bool = False) -> RenderPlan:
-    """All audible clips: honours mute/solo and track gain.
+    """All audible clips: honours mute/solo, track gain, pan and effects, clip gain and fades,
+    and the master gain. Track gain is applied before the track's effects.
 
     `cached` lets previews reuse a recent stem hash; exports leave it off and re-hash."""
     soloing = any(t.solo for t in p.tracks)
-    gains = {t.id: t.gain for t in p.tracks if not t.muted and (t.solo or not soloing)}
+    audible = {t.id: t for t in p.tracks if not t.muted and (t.solo or not soloing)}
     segments = tuple(
         _segment(
             root,
@@ -597,13 +663,21 @@ def mix_plan(p: Project, root: Path, cached: bool = False) -> RenderPlan:
             c.source_in,
             c.timeline_start,
             c.duration,
-            gains[c.track_id],
+            audible[c.track_id].gain * c.gain,
             cached,
+            c.track_id,
+            c.fade_in,
+            c.fade_out,
         )
         for c in p.clips
-        if c.track_id in gains
+        if c.track_id in audible
     )
-    return RenderPlan(p.sample_rate, segments)
+    buses = {
+        t.id: Bus(t.pan, None if t.effects == Effects() else t.effects.model_dump(mode="json"))
+        for t in audible.values()
+        if t.pan != 0.0 or t.effects != Effects()
+    }
+    return RenderPlan(p.sample_rate, segments, buses, p.master.gain)
 
 
 def export_sources(

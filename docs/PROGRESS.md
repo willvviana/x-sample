@@ -340,3 +340,10 @@ State and plan: `docs/V030.md`. Decision: ADR-0026. Evidence: `docs/GENERATION.m
 "Structured Composition". Engine pytest 808 passed; `pytest -m generation
 tests/test_composition_models.py` 2 passed; ruff, mypy clean; `npm run check` clean;
 `npm run test:e2e` 225 passed. `-m gpu` was not rerun (no change touches inference).
+
+## v0.3.0 phase 2: mixing in the Editor (2026-11-16)
+
+ADR-0027, manifest format 7. State and Test A evidence: `docs/V030.md`. Engine pytest 826
+passed (18 new in `tests/test_effects.py`); ruff, mypy clean; `npm run check` clean;
+`npm run test:e2e` 226 passed.
+`-m gpu` was not rerun (no change touches inference).

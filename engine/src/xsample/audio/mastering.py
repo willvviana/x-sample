@@ -54,6 +54,12 @@ def _run(args: list[str]) -> str:
     return proc.stderr
 
 
+def encode_mp3(src: Path, dst: Path, kbps: int) -> None:
+    """Constant-bit-rate MP3 (libmp3lame) of any file FFmpeg can decode."""
+    _run(["-y", "-i", str(src), "-vn", "-c:a", "libmp3lame", "-b:a", f"{kbps}k",
+          "-f", "mp3", str(dst)])  # fmt: skip
+
+
 def loudness(path: Path) -> dict[str, float | None]:
     """EBU R 128 loudness and true peak of any file FFmpeg can decode."""
     log = _run(["-i", str(path), "-filter_complex", "ebur128=peak=true:framelog=info",
