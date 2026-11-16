@@ -1444,3 +1444,47 @@ select {
   flex: 1 1 24rem;
   min-width: 12rem;
 }
+
+.workspace label.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.workspace label.inline input[type="number"] {
+  width: 5rem;
+}
+
+/* Playback meters (levels measured by the engine). */
+.meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 2px 1rem;
+  margin: 6px 0;
+}
+.meter {
+  display: grid;
+  grid-template-columns: 6rem 1fr 3rem;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}
+.meter-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meter-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.meter progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #4caf7a;
+}
+.meter progress.warm {
+  accent-color: #d9a441;
+}
+.meter progress.hot {
+  accent-color: #e05555;
+}

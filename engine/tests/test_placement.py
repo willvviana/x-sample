@@ -33,7 +33,7 @@ from tests.test_stems import (  # noqa: F401  (fixtures)
     tree_state,
 )
 from xsample.project import layout, ops
-from xsample.project.model import integrity_problems
+from xsample.project.model import FORMAT_VERSION, integrity_problems
 from xsample.project.service import ProjectService
 from xsample.project.store import ConflictError, ProjectError, ProjectNotFoundError
 
@@ -219,7 +219,10 @@ def test_placement_works_in_projects_that_were_older_formats(
     service.open(str(root))
     placed = service.place_sources([(src_id, None, "again")], 5)
     assert placed[0][0].timeline_start == 5
-    assert json.loads((root / layout.MANIFEST).read_text(encoding="utf-8"))["format_version"] == 7
+    assert (
+        json.loads((root / layout.MANIFEST).read_text(encoding="utf-8"))["format_version"]
+        == FORMAT_VERSION
+    )
 
 
 def test_concurrent_placements_all_land_and_the_project_stays_consistent(

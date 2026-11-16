@@ -160,6 +160,7 @@ def render_blocks(
     end: int,
     block_frames: int | None = None,
     cancelled: Callable[[], bool] | None = None,
+    meter: LevelMeter | None = None,
 ) -> Iterator[F32]:
     """Yield float32 (n, 2) blocks covering [start, end) of the timeline."""
     if not 0 <= start <= end:
@@ -198,11 +199,83 @@ def render_blocks(
                 if bus.pan:
                     left, right = effects.pan_gains(bus.pan)
                     part = part * np.array([left, right], dtype=np.float32)
+                if meter is not None:
+                    meter.add_bus(name, segments, part, pos, reader if not name else None)
                 out += part
-            yield out if plan.master_gain == 1.0 else out * master
+            final = out if plan.master_gain == 1.0 else out * master
+            if meter is not None:
+                meter.add_master(final, pos)
+            yield final
             pos = stop
     finally:
         reader.close()
+
+
+class LevelMeter:
+    """Peak levels in short windows, per track and for the master, while a range is rendered.
+
+    Tracks with pan or effects have a bus of their own and are metered after them. The others
+    share the plain group: each of those tracks is read again by itself (no effects to apply,
+    so this is a sum of its clips at their gains and fades). Values are dBFS, one decimal,
+    -90 for silence; the master is per channel and after the master gain."""
+
+    FLOOR = -90.0
+
+    def __init__(self, start: int, end: int, hop: int) -> None:
+        self.start, self.hop = start, max(1, hop)
+        self.windows = max(1, -(-(end - start) // self.hop))
+        self.tracks: dict[str, npt.NDArray[np.float32]] = {}
+        self.master = np.zeros((self.windows, OUT_CHANNELS), dtype=np.float32)
+
+    def _peaks(self, block: F32, pos: int) -> tuple[int, npt.NDArray[np.float32]]:
+        offset = pos - self.start
+        first = offset // self.hop
+        if len(block) == 0:
+            return first, np.zeros((0, OUT_CHANNELS), dtype=np.float32)
+        cuts = [0, *range((first + 1) * self.hop - offset, len(block), self.hop)]
+        return first, np.maximum.reduceat(np.abs(block), cuts, axis=0)
+
+    def _merge(self, target: npt.NDArray[np.float32], first: int, peaks: Any) -> None:
+        stop = min(self.windows, first + len(peaks))
+        if stop > first:
+            np.maximum(target[first:stop], peaks[: stop - first], out=target[first:stop])
+
+    def add_bus(
+        self, name: str, segments: list[Segment], part: F32, pos: int, reader: Any | None
+    ) -> None:
+        if name:
+            self._track(name, part, pos)
+            return
+        assert reader is not None
+        stop = pos + len(part)
+        for track in sorted({s.bus for s in segments}):
+            alone = reader.read([s for s in segments if s.bus == track], pos, stop)
+            self._track(track, alone, pos)
+
+    def _track(self, name: str, block: F32, pos: int) -> None:
+        target = self.tracks.setdefault(
+            name, np.zeros((self.windows, OUT_CHANNELS), dtype=np.float32)
+        )
+        first, peaks = self._peaks(block, pos)
+        self._merge(target, first, peaks)
+
+    def add_master(self, block: F32, pos: int) -> None:
+        first, peaks = self._peaks(block, pos)
+        self._merge(self.master, first, peaks)
+
+    @classmethod
+    def db(cls, values: Any) -> list[float]:
+        with np.errstate(divide="ignore"):
+            levels = 20 * np.log10(np.maximum(np.asarray(values, dtype=np.float64), 1e-9))
+        return [round(max(cls.FLOOR, float(v)), 1) for v in levels]
+
+    def result(self) -> dict[str, Any]:
+        return {
+            "hop": self.hop,
+            "windows": self.windows,
+            "master": [self.db(self.master[:, c]) for c in range(OUT_CHANNELS)],
+            "tracks": {k: self.db(v.max(axis=1)) for k, v in sorted(self.tracks.items())},
+        }
 
 
 class Preview(NamedTuple):
@@ -211,21 +284,23 @@ class Preview(NamedTuple):
     wav: bytes
     peak: float  # largest absolute float sample before clipping
     clipped_samples: int  # samples beyond full scale, counted as export counts them
+    levels: dict[str, Any] | None = None  # LevelMeter.result() when asked for
 
 
-def render_preview(plan: RenderPlan, start: int, end: int) -> Preview:
+def render_preview(plan: RenderPlan, start: int, end: int, meter_hop: int | None = None) -> Preview:
     """16-bit stereo WAV of a short region for in-browser playback.
 
     The 16-bit encoding clips at full scale, exactly like the 16-bit export; the count and the
     peak are reported so a caller can warn rather than let the user hear distortion unannounced."""
-    blocks = list(render_blocks(plan, start, end))
+    meter = LevelMeter(start, end, meter_hop) if meter_hop else None
+    blocks = list(render_blocks(plan, start, end, meter=meter))
     audio = np.concatenate(blocks) if blocks else np.zeros((0, OUT_CHANNELS), dtype=np.float32)
     magnitude = np.abs(audio)
     peak = float(np.max(magnitude)) if magnitude.size else 0.0
     clipped = int(np.count_nonzero(magnitude > 1.0))
     buffer = io.BytesIO()
     sf.write(buffer, np.clip(audio, -1.0, 1.0), plan.sample_rate, format="WAV", subtype="PCM_16")
-    return Preview(buffer.getvalue(), peak, clipped)
+    return Preview(buffer.getvalue(), peak, clipped, meter.result() if meter else None)
 
 
 def preview_wav(plan: RenderPlan, start: int, end: int) -> bytes:

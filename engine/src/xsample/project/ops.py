@@ -21,6 +21,7 @@ from xsample.project.model import (
     Sample,
     Source,
     Track,
+    crossfaded,
     source_to_timeline,  # noqa: F401  (re-exported for callers)
     timeline_to_source,
     unity_time_map,
@@ -270,16 +271,29 @@ def link_members(p: Project, clip: Clip, linked: bool = True) -> list[Clip]:
     return [c for c in p.clips if c.link_id == clip.link_id]
 
 
-def _check_free_group(p: Project, moved: Sequence[tuple[Clip, int, int]]) -> None:
-    """Every (clip, start, end) must be free of clips outside the group and of each other."""
+def _fits_beside(c: Clip, start: int, end: int, other: Clip) -> bool:
+    """`c` placed at [start, end) and `other` do not overlap, or overlap as a crossfade."""
+    if not (start < other.timeline_end and other.timeline_start < end):
+        return True
+    moved = c.model_copy(update={"timeline_start": start, "duration": end - start})
+    if start < other.timeline_start:
+        return crossfaded(moved, other)
+    return crossfaded(other, moved)
+
+
+def _check_free_group(
+    p: Project, moved: Sequence[tuple[Clip, int, int]], track_id: str | None = None
+) -> None:
+    """Every (clip, start, end) must be free of clips outside the group and of each other
+    (a crossfade's overlap excepted). `track_id`: the track the clips are moving to."""
     ids = {c.id for c, _, _ in moved}
     for c, start, end in moved:
+        target = track_id or c.track_id
         for other in p.clips:
             if (
-                other.track_id == c.track_id
+                other.track_id == target
                 and other.id not in ids
-                and start < other.timeline_end
-                and other.timeline_start < end
+                and not _fits_beside(c, start, end, other)
             ):
                 raise ProjectError("That would overlap another clip on the same track")
         for d, s2, e2 in moved:
@@ -324,12 +338,28 @@ def reset_trim(p: Project, clip_id: str, linked: bool = True) -> Clip:
     return c
 
 
-def move_clip(p: Project, clip_id: str, timeline_start: int, linked: bool = True) -> Clip:
+def move_clip(
+    p: Project,
+    clip_id: str,
+    timeline_start: int,
+    linked: bool = True,
+    track_id: str | None = None,
+) -> Clip:
     """Move the clip to `timeline_start`; every linked clip shifts by the same number of
-    samples (all or nothing). `linked=False` nudges this clip alone and keeps the link."""
+    samples (all or nothing). `linked=False` nudges this clip alone and keeps the link.
+    With `track_id`, the clip alone moves to that track (its link is kept: linked clips
+    stay in time with it but stay on their own tracks)."""
     c = clip_by_id(p, clip_id)
     if timeline_start < 0:
         raise ProjectError("A clip cannot start before time zero")
+    if track_id is not None and track_id != c.track_id:
+        track_by_id(p, track_id)
+        _check_free_group(p, [(c, timeline_start, timeline_start + c.duration)], track_id)
+        old = c.track_id
+        c.track_id, c.timeline_start = track_id, timeline_start
+        c.time_map = unity_time_map(c.source_in, timeline_start, c.duration)
+        log(p, "clip.move", clip=clip_id, start=timeline_start, track=track_id, from_track=old)
+        return c
     delta = timeline_start - c.timeline_start
     members = link_members(p, c, linked)
     plan: list[tuple[Clip, int, int]] = []
@@ -393,6 +423,84 @@ def split_clip(p: Project, clip_id: str, at: int, linked: bool = True) -> list[t
         pairs=[{"left": x.id, "right": y.id} for x, y in pairs],
     )
     return pairs
+
+
+def duplicate_clip(
+    p: Project, clip_id: str, track_id: str | None = None, at: int | None = None
+) -> Clip:
+    """A copy of the clip (same audio, trim, gain and fades; not linked) at `at` on
+    `track_id`; by default on the same track right after the original (paste and duplicate)."""
+    c = clip_by_id(p, clip_id)
+    track_id = track_id or c.track_id
+    track_by_id(p, track_id)
+    at = c.timeline_end if at is None else at
+    if at < 0:
+        raise ProjectError("A clip cannot start before time zero")
+    _check_free(p, track_id, at, at + c.duration)
+    copy = c.model_copy(
+        update={
+            "id": new_id("clp"),
+            "track_id": track_id,
+            "timeline_start": at,
+            "time_map": unity_time_map(c.source_in, at, c.duration),
+            "link_id": None,
+        }
+    )
+    p.clips.append(copy)
+    log(p, "clip.duplicate", clip=clip_id, copy=copy.id, track=track_id, at=at)
+    return copy
+
+
+def crossfade(p: Project, clip_id: str, length: int) -> tuple[Clip, Clip]:
+    """Crossfade the clip into the next clip on its track, which must start where it ends.
+    Both clips are lengthened into each other with audio from beyond the cut (half each where
+    the sources allow), and the overlap is covered by a fade-out and a fade-in of `length`
+    samples (raised cosine: the two gains sum to one). Linked clips are refused."""
+    left = clip_by_id(p, clip_id)
+    if length <= 0:
+        raise ProjectError("A crossfade needs a length")
+    right = next(
+        (
+            c
+            for c in p.clips
+            if c.track_id == left.track_id and c.timeline_start == left.timeline_end
+        ),
+        None,
+    )
+    if right is None:
+        raise ProjectError("A crossfade needs a clip that starts where this one ends")
+    if left.link_id is not None or right.link_id is not None:
+        raise ProjectError("Unlink the clips before crossfading them")
+    room_left = media_frames(p, left.source_id) - (left.source_in + left.duration)
+    room_right = right.source_in
+    b = min(room_right, length // 2)
+    a = min(room_left, length - b)
+    b = min(room_right, length - a)
+    if a + b < length:
+        raise ProjectError(
+            f"There is audio for a crossfade of at most {(a + b) / p.sample_rate:.2f} s here"
+        )
+    if left.fade_in + length > left.duration + a or right.fade_out + length > right.duration + b:
+        raise ProjectError("The crossfade is longer than one of the clips and its fades")
+    left.duration += a
+    left.fade_out = length
+    left.time_map = unity_time_map(left.source_in, left.timeline_start, left.duration)
+    right.timeline_start -= b
+    right.source_in -= b
+    right.duration += b
+    right.fade_in = length
+    right.time_map = unity_time_map(right.source_in, right.timeline_start, right.duration)
+    log(p, "clip.crossfade", left=left.id, right=right.id, length=length)
+    return left, right
+
+
+def move_track(p: Project, track_id: str, index: int) -> None:
+    """Put the track at position `index` (0 = top); the others keep their order."""
+    t = track_by_id(p, track_id)
+    p.tracks.remove(t)
+    index = max(0, min(index, len(p.tracks)))
+    p.tracks.insert(index, t)
+    log(p, "track.move", track=track_id, index=index)
 
 
 def delete_clip(p: Project, clip_id: str, linked: bool = False) -> None:

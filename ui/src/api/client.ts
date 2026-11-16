@@ -9,6 +9,7 @@ export type ProjectView = components["schemas"]["ProjectView"];
 export type ProjectList = components["schemas"]["ProjectList"];
 export type Track = components["schemas"]["Track"];
 export type Clip = components["schemas"]["Clip"];
+export type RenderLevels = components["schemas"]["LevelsOut"];
 export type SampleItem = components["schemas"]["Sample"];
 export type AudioDevices = components["schemas"]["AudioDevices"];
 export type AudioDevice = components["schemas"]["AudioDevice"];
@@ -295,11 +296,33 @@ export class EngineClient {
   resetTrim(id: string, linked = true): Promise<ProjectView> {
     return this.post(`/api/project/clips/${encodeURIComponent(id)}/reset-trim`, { linked });
   }
-  moveClip(id: string, timelineStart: number, linked = true): Promise<ProjectView> {
+  moveClip(
+    id: string,
+    timelineStart: number,
+    linked = true,
+    trackId?: string,
+  ): Promise<ProjectView> {
     return this.post(`/api/project/clips/${encodeURIComponent(id)}/move`, {
       timeline_start: timelineStart,
       linked,
+      track_id: trackId ?? null,
     });
+  }
+  /** A copy of the clip; with `at` and `trackId`, a paste there. */
+  duplicateClip(id: string, trackId?: string, at?: number): Promise<ProjectView> {
+    return this.post(`/api/project/clips/${encodeURIComponent(id)}/duplicate`, {
+      track_id: trackId ?? null,
+      at: at ?? null,
+    });
+  }
+  crossfadeClip(id: string, length: number): Promise<ProjectView> {
+    return this.post(`/api/project/clips/${encodeURIComponent(id)}/crossfade`, { length });
+  }
+  moveTrack(id: string, index: number): Promise<ProjectView> {
+    return this.post(`/api/project/tracks/${encodeURIComponent(id)}/move`, { index });
+  }
+  renderLevels(start: number, end: number): Promise<RenderLevels> {
+    return this.request(`/api/project/render/levels?start=${String(start)}&end=${String(end)}`);
   }
   splitClip(id: string, at: number, linked = true): Promise<ProjectView> {
     return this.post(`/api/project/clips/${encodeURIComponent(id)}/split`, { at, linked });

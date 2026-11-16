@@ -268,7 +268,7 @@ def test_mixing_routes_edit_save_undo_and_reopen(
     client: TestClient, auth: dict[str, str], opened: dict[str, Any]
 ) -> None:
     track, clip_id = opened["tracks"][0], opened["clips"][0]["id"]
-    assert opened["format_version"] == FORMAT_VERSION == 7
+    assert opened["format_version"] == FORMAT_VERSION == 8
     assert track["pan"] == 0.0 and track["effects"] == Effects().model_dump()
     assert opened["master"] == {"gain": 1.0} and opened["clips"][0]["fade_out"] == 0
     dry = _render(client, auth, 0, 4 * RATE)

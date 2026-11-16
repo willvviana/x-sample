@@ -24,7 +24,10 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # 7: mixing (ADR-0027): `Track.pan`, `Track.effects`, `Clip.gain`, `Clip.fade_in`,
 # `Clip.fade_out`, `Project.master`. Additive with neutral defaults: format 1-6 manifests
 # load unchanged, sound the same, and are written back as 7.
-FORMAT_VERSION = 7
+# 8: crossfades: two clips on a track may overlap when the overlap is covered by the left
+# clip's fade-out and the right clip's fade-in (`crossfaded`). Format 1-7 manifests load
+# unchanged; an older engine refuses a format 8 manifest instead of rejecting the overlap.
+FORMAT_VERSION = 8
 MAX_LYRICS = 20000
 MAX_CHORD_CORRECTIONS = 4000
 MAX_TAGS = 100
@@ -314,6 +317,18 @@ class Project(_M):
         raise KeyError(source_id)
 
 
+def crossfaded(left: Clip, right: Clip) -> bool:
+    """Two clips on one track may overlap only as a crossfade (format 8): the right one starts
+    inside the left one, ends after it, and the overlap is covered by the left clip's fade-out
+    and the right clip's fade-in."""
+    overlap = left.timeline_end - right.timeline_start
+    return (
+        left.timeline_start < right.timeline_start
+        and right.timeline_end > left.timeline_end
+        and 0 < overlap <= min(left.fade_out, right.fade_in)
+    )
+
+
 # --- time map -------------------------------------------------------------------------
 
 
@@ -454,6 +469,6 @@ def integrity_problems(p: Project) -> list[str]:
     for track_id, clips in by_track.items():
         clips.sort(key=lambda clip: clip.timeline_start)
         for left, right in itertools.pairwise(clips):
-            if right.timeline_start < left.timeline_end:
+            if right.timeline_start < left.timeline_end and not crossfaded(left, right):
                 problems.append(f"track {track_id}: clips {left.id} and {right.id} overlap")
     return problems

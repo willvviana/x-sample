@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import soundfile as sf
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -164,7 +164,23 @@ def build_router(state: EngineState) -> APIRouter:
 
     @api.post("/project/clips/{clip_id}/move", response_model=ProjectView, tags=["editing"])
     def move_clip(clip_id: str, req: schemas.MoveRequest) -> ProjectView:
-        svc.edit(lambda p: ops.move_clip(p, clip_id, req.timeline_start, req.linked))
+        svc.edit(lambda p: ops.move_clip(p, clip_id, req.timeline_start, req.linked, req.track_id))
+        return svc.view_required()
+
+    @api.post("/project/clips/{clip_id}/duplicate", response_model=ProjectView, tags=["editing"])
+    def duplicate_clip(clip_id: str, req: schemas.DuplicateRequest) -> ProjectView:
+        """Duplicate, or paste a copied clip at a place and track."""
+        svc.edit(lambda p: ops.duplicate_clip(p, clip_id, req.track_id, req.at))
+        return svc.view_required()
+
+    @api.post("/project/clips/{clip_id}/crossfade", response_model=ProjectView, tags=["editing"])
+    def crossfade_clip(clip_id: str, req: schemas.CrossfadeRequest) -> ProjectView:
+        svc.edit(lambda p: ops.crossfade(p, clip_id, req.length))
+        return svc.view_required()
+
+    @api.post("/project/tracks/{track_id}/move", response_model=ProjectView, tags=["editing"])
+    def move_track(track_id: str, req: schemas.TrackMoveRequest) -> ProjectView:
+        svc.edit(lambda p: ops.move_track(p, track_id, req.index))
         return svc.view_required()
 
     @api.delete("/project/clips/{clip_id}", response_model=ProjectView, tags=["editing"])
@@ -346,7 +362,7 @@ def build_router(state: EngineState) -> APIRouter:
             max=[maxs[:, c].tolist() for c in range(pyramid.channels)],
         )
 
-    def wav_response(plan: Any, start: int, end: int) -> Response:
+    def wav_response(plan: Any, start: int, end: int, meter: bool = False) -> Any:
         if end <= start:
             raise HTTPException(status_code=422, detail="end must be greater than start")
         limit = int(settings.preview_max_seconds * plan.sample_rate)
@@ -355,8 +371,9 @@ def build_router(state: EngineState) -> APIRouter:
                 status_code=422,
                 detail=f"Previews are limited to {settings.preview_max_seconds:.0f} seconds",
             )
-        preview = render_preview(plan, start, end)
-        return Response(
+        hop = plan.sample_rate // 20
+        preview = render_preview(plan, start, end, hop if meter else None)
+        response = Response(
             content=preview.wav,
             media_type="audio/wav",
             headers={
@@ -364,16 +381,39 @@ def build_router(state: EngineState) -> APIRouter:
                 "X-Preview-Peak": f"{preview.peak:.6f}",
             },
         )
+        return (response, preview.levels) if meter else response
+
+    # Meter levels of the last few mix previews, by (revision, start, end): the UI asks for them
+    # right after the audio, so the preview is not rendered twice.
+    levels_cache: dict[tuple[int, int, int], dict[str, Any]] = {}
 
     @api.get("/project/render", tags=["audio"], response_class=Response)
     def render_mix(start: int = Query(ge=0), end: int = Query(gt=0)) -> Response:
-        return wav_response(svc.mix_plan(), start, end)
+        revision = svc.view_required().revision
+        plan = svc.mix_plan()
+        response, levels = wav_response(plan, start, end, meter=True)
+        if levels is not None:
+            levels_cache[(revision, start, end)] = levels
+            while len(levels_cache) > 8:
+                levels_cache.pop(next(iter(levels_cache)))
+        return cast(Response, response)
+
+    @api.get("/project/render/levels", response_model=schemas.LevelsOut, tags=["audio"])
+    def render_levels(start: int = Query(ge=0), end: int = Query(gt=0)) -> dict[str, Any]:
+        """Peak levels per track and for the master in 50 ms windows over a preview range, for
+        meters during playback (the same render as the audio)."""
+        revision = svc.view_required().revision
+        cached = levels_cache.get((revision, start, end))
+        if cached is None:
+            _response, cached = wav_response(svc.mix_plan(), start, end, meter=True)
+            assert cached is not None
+        return {"revision": revision, "start": start, **cached}
 
     @api.get("/project/samples/{sample_id}/render", tags=["audio"], response_class=Response)
     def render_sample(sample_id: str) -> Response:
         plan = svc.sample_plan(sample_id)
         duration = svc.read(lambda _r, p: ops.sample_by_id(p, sample_id).duration)
-        return wav_response(plan, 0, duration)
+        return cast(Response, wav_response(plan, 0, duration))
 
     @api.get("/project/sources/{source_id}/render", tags=["audio"], response_class=Response)
     def render_source(
@@ -382,7 +422,7 @@ def build_router(state: EngineState) -> APIRouter:
         """A source on its own, for auditioning it before or without placing it."""
         plan, frames = svc.source_plan(source_id)
         stop = frames if end is None else min(end, frames)
-        return wav_response(plan, min(start, max(0, stop - 1)), stop)
+        return cast(Response, wav_response(plan, min(start, max(0, stop - 1)), stop))
 
     @api.post("/project/exports", response_model=schemas.JobOut, status_code=202, tags=["audio"])
     def create_export(req: schemas.ExportRequest) -> dict[str, Any]:

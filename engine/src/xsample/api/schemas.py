@@ -199,9 +199,32 @@ class TrimRequest(_Req):
     linked: bool = True  # also trim every clip linked to this one
 
 
+class LevelsOut(BaseModel):
+    revision: int
+    start: int
+    hop: int = Field(description="Samples per window")
+    windows: int
+    master: list[list[float]] = Field(description="[channel][window] peak dBFS, -90 = silence")
+    tracks: dict[str, list[float]] = Field(description="track id -> [window] peak dBFS")
+
+
 class MoveRequest(_Req):
     timeline_start: Sample
     linked: bool = True  # False nudges this clip alone and keeps the link
+    track_id: str | None = Field(default=None, max_length=64)  # another track: this clip alone
+
+
+class DuplicateRequest(_Req):
+    track_id: str | None = Field(default=None, max_length=64)
+    at: Sample | None = None  # default: right after the original
+
+
+class CrossfadeRequest(_Req):
+    length: int = Field(gt=0, le=48000 * 30)
+
+
+class TrackMoveRequest(_Req):
+    index: int = Field(ge=0, le=10_000)
 
 
 class ResetTrimRequest(_Req):

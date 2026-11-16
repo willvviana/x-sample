@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
-import type { EngineClient, Job, ProjectList } from "../api/client";
+import type { EngineClient, Job, ProjectList, RenderLevels } from "../api/client";
 import { CreatePage } from "../pages/CreatePage";
 import { LibraryPage } from "../pages/LibraryPage";
 import { SamplePage } from "../pages/SamplePage";
@@ -26,6 +26,8 @@ import { redactPaths } from "../separation/phase";
 import { assessPlayback, describe, healthMap } from "./health";
 import { usePlayable } from "./usePlayable";
 import { ClipMixBar } from "./MixControls";
+import { ArrangeBar } from "./ArrangeBar";
+import { Meters } from "./Meters";
 import { useMixer } from "./useMixer";
 import type { MixPatch } from "./mixer";
 import { TrackList } from "./TracksPanel";
@@ -209,6 +211,10 @@ export function Workspace({
     }
     return project.clips.find((c) => c.id === clipId);
   }, [project, selection, clipId]);
+  // Copy and paste: the clip is copied by reference; paste duplicates it if it still exists.
+  const [copied, setCopied] = useState<string>();
+  const [levels, setLevels] = useState<RenderLevels>();
+  const copiedClip = project?.clips.find((c) => c.id === copied);
 
   // While the engine renders the preview, Play becomes "cancel": a second click, a move of the
   // playhead or leaving the project aborts the request, so a stale preview never starts.
@@ -318,6 +324,11 @@ export function Workspace({
           );
         }
         mixPlaying.current = true;
+        setLevels(undefined);
+        // The engine measured the levels while rendering; fetching them does not render again.
+        client.renderLevels(start, end).then(setLevels, () => {
+          setLevels(undefined);
+        });
         return playback.play(result.bytes, { loop });
       })
       .catch((err: unknown) => {
@@ -388,6 +399,21 @@ export function Workspace({
         if (!project.undo.can_undo) return;
         setSelection(undefined);
         void apply(() => client.undo());
+        return;
+      }
+      if (mod && key === "c" && activeClip && window.getSelection()?.isCollapsed !== false) {
+        setCopied(activeClip.id);
+        return;
+      }
+      if (mod && key === "v" && copiedClip) {
+        event.preventDefault();
+        const trackId = activeClip?.track_id ?? copiedClip.track_id;
+        void apply(() => client.duplicateClip(copiedClip.id, trackId, playhead));
+        return;
+      }
+      if (mod && key === "d" && activeClip) {
+        event.preventDefault();
+        void apply(() => client.duplicateClip(activeClip.id));
         return;
       }
       if (mod && (key === "y" || (key === "z" && event.shiftKey))) {
@@ -827,6 +853,41 @@ export function Workspace({
                   void apply(() => client.mixClip(activeClip.id, body));
                 }}
               />
+              {playback.playing && mixPlaying.current && (
+                <Meters
+                  levels={levels}
+                  tracks={project.tracks}
+                  rate={project.sample_rate}
+                  elapsed={playback.elapsed}
+                />
+              )}
+              <ArrangeBar
+                clip={activeClip}
+                tracks={project.tracks}
+                rate={project.sample_rate}
+                playhead={playhead}
+                copied={copiedClip}
+                disabled={busy}
+                onCopy={() => {
+                  if (activeClip) setCopied(activeClip.id);
+                }}
+                onDuplicate={() => {
+                  if (activeClip) void apply(() => client.duplicateClip(activeClip.id));
+                }}
+                onPaste={(trackId) => {
+                  if (copiedClip)
+                    void apply(() => client.duplicateClip(copiedClip.id, trackId, playhead));
+                }}
+                onMoveToTrack={(trackId) => {
+                  if (activeClip)
+                    void apply(() =>
+                      client.moveClip(activeClip.id, activeClip.timeline_start, together, trackId),
+                    );
+                }}
+                onCrossfade={(samples) => {
+                  if (activeClip) void apply(() => client.crossfadeClip(activeClip.id, samples));
+                }}
+              />
               <EditBar
                 disabled={busy}
                 hasSelection={selection !== undefined}
@@ -1015,7 +1076,8 @@ function EditBar(props: {
       <p className="small muted full">
         Drag on a clip to select a region; with the Move tool, drag a clip along its track. Trimming
         and slicing never change the original file. Shortcuts: Space play/pause, S split at the
-        playhead, Delete remove clip, Home to start, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save.
+        playhead, Delete remove clip, Ctrl+C copy, Ctrl+V paste at the playhead, Ctrl+D duplicate,
+        Home to start, Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save.
       </p>
     </div>
   );

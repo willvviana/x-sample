@@ -41,7 +41,7 @@ export function TrackList({ client, project, apply, onMix, stems = [] }: Props) 
       </p>
       <MasterStrip gain={project.master?.gain ?? 1} onMix={onMix} />
       <ul className="track-list">
-        {project.tracks.map((track) => (
+        {project.tracks.map((track, index) => (
           <li key={track.id} data-testid="track-item" data-track-id={track.id}>
             <input
               // Re-mounted when the engine renames the track (assistant, another instrument).
@@ -57,6 +57,26 @@ export function TrackList({ client, project, apply, onMix, stems = [] }: Props) 
               }}
             />
             <TrackMixer track={track} onMix={onMix} />
+            <button
+              type="button"
+              className="secondary"
+              aria-label={`Move track ${track.name} up`}
+              disabled={index === 0}
+              onClick={() => void apply(() => client.moveTrack(track.id, index - 1))}
+              data-testid="track-up"
+            >
+              Up
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              aria-label={`Move track ${track.name} down`}
+              disabled={index === project.tracks.length - 1}
+              onClick={() => void apply(() => client.moveTrack(track.id, index + 1))}
+              data-testid="track-down"
+            >
+              Down
+            </button>
             <button
               type="button"
               className="secondary"

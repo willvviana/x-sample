@@ -417,6 +417,60 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/clips/{clip_id}/duplicate": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Duplicate Clip
+     * @description Duplicate, or paste a copied clip at a place and track.
+     */
+    post: operations["duplicate_clip_api_project_clips__clip_id__duplicate_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/clips/{clip_id}/crossfade": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Crossfade Clip */
+    post: operations["crossfade_clip_api_project_clips__clip_id__crossfade_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/tracks/{track_id}/move": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Move Track */
+    post: operations["move_track_api_project_tracks__track_id__move_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/clips/{clip_id}": {
     parameters: {
       query?: never;
@@ -614,6 +668,27 @@ export interface paths {
     };
     /** Render Mix */
     get: operations["render_mix_api_project_render_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/render/levels": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Render Levels
+     * @description Peak levels per track and for the master in 50 ms windows over a preview range, for
+     *     meters during playback (the same render as the audio).
+     */
+    get: operations["render_levels_api_project_render_levels_get"];
     put?: never;
     post?: never;
     delete?: never;
@@ -1931,6 +2006,11 @@ export interface components {
       /** Threads */
       threads: number | null;
     };
+    /** CrossfadeRequest */
+    CrossfadeRequest: {
+      /** Length */
+      length: number;
+    };
     /** Delay */
     Delay: {
       /**
@@ -2022,6 +2102,13 @@ export interface components {
       error?: string | null;
       /** Runtime Version */
       runtime_version?: string | null;
+    };
+    /** DuplicateRequest */
+    DuplicateRequest: {
+      /** Track Id */
+      track_id?: string | null;
+      /** At */
+      at?: number | null;
     };
     /** EffectiveAnalysis */
     EffectiveAnalysis: {
@@ -2560,6 +2647,32 @@ export interface components {
       /** Db */
       db: number;
     };
+    /** LevelsOut */
+    LevelsOut: {
+      /** Revision */
+      revision: number;
+      /** Start */
+      start: number;
+      /**
+       * Hop
+       * @description Samples per window
+       */
+      hop: number;
+      /** Windows */
+      windows: number;
+      /**
+       * Master
+       * @description [channel][window] peak dBFS, -90 = silence
+       */
+      master: number[][];
+      /**
+       * Tracks
+       * @description track id -> [window] peak dBFS
+       */
+      tracks: {
+        [key: string]: number[];
+      };
+    };
     /**
      * LicenseOut
      * @description What is known about the rights. Not legal advice; `reasons` say what is missing.
@@ -2765,6 +2878,8 @@ export interface components {
        * @default true
        */
       linked: boolean;
+      /** Track Id */
+      track_id?: string | null;
     };
     /** PeaksOut */
     PeaksOut: {
@@ -3961,6 +4076,11 @@ export interface components {
       /** Name */
       name?: string | null;
     };
+    /** TrackMoveRequest */
+    TrackMoveRequest: {
+      /** Index */
+      index: number;
+    };
     /** TrackPatch */
     TrackPatch: {
       /** Name */
@@ -4863,6 +4983,111 @@ export interface operations {
       };
     };
   };
+  duplicate_clip_api_project_clips__clip_id__duplicate_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        clip_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DuplicateRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  crossfade_clip_api_project_clips__clip_id__crossfade_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        clip_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CrossfadeRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  move_track_api_project_tracks__track_id__move_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        track_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TrackMoveRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   delete_clip_api_project_clips__clip_id__delete: {
     parameters: {
       query?: {
@@ -5280,6 +5505,38 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  render_levels_api_project_render_levels_get: {
+    parameters: {
+      query: {
+        start: number;
+        end: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LevelsOut"];
+        };
       };
       /** @description Validation Error */
       422: {
