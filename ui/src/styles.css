@@ -1433,3 +1433,14 @@ select {
 .fx-slider output {
   font-variant-numeric: tabular-nums;
 }
+
+/* Assistant plan: a checkbox in front of each step, and a request field that takes the row. */
+.workspace label.plan-step {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.llm-request input:not([type="checkbox"]) {
+  flex: 1 1 24rem;
+  min-width: 12rem;
+}

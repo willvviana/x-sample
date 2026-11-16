@@ -4,6 +4,7 @@ the proposal against the project, the user confirms, and the engine runs it."""
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from collections import OrderedDict
@@ -218,7 +219,7 @@ def build_assistant_router(state: EngineState) -> APIRouter:
         except JobNotFoundError:
             raise ProjectNotFoundError("That request is not known") from None
         out = AskOut(id=job_id, state=snap["state"], progress=snap["progress"],
-                     message=snap["message"], error=snap["error"])  # fmt: skip
+                     message=snap["message"] or "", error=snap["error"])  # fmt: skip
         if snap["state"] != "succeeded":
             return out
         result = snap["result"] or {}
@@ -234,7 +235,7 @@ def build_assistant_router(state: EngineState) -> APIRouter:
             asked["plan"] = plan
             with lock:
                 turns = history.setdefault(asked["root"], [])
-                turns.append((asked["text"], plan.reply))
+                turns.append((asked["text"], json.dumps(result.get("data") or {})))
                 del turns[:-3]
         out.plan = asked["plan"]
         out.plan_id = asked["plan_id"]

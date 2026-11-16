@@ -116,7 +116,7 @@ export function ModelAssistant({ client, playhead, selection, onChanged }: Props
       )}
       {available && (
         <form
-          className="row"
+          className="row llm-request"
           onSubmit={(e) => {
             e.preventDefault();
             ask();
@@ -178,7 +178,7 @@ export function ModelAssistant({ client, playhead, selection, onChanged }: Props
               <ol data-testid="llm-steps">
                 {plan.steps.map((s, i) => (
                   <li key={i} className={s.consequential ? "warn" : undefined}>
-                    <label>
+                    <label className="plan-step">
                       <input
                         type="checkbox"
                         checked={!skip.has(i)}

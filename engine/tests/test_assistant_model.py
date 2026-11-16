@@ -67,7 +67,7 @@ def ask(client: TestClient, text: str) -> dict[str, Any]:
         if answer["state"] not in ("queued", "running"):
             break
         time.sleep(0.3)
-    assert answer["state"] == "succeeded", answer
+    assert answer["state"] == "succeeded", answer.get("error")
     with (LOG / "exchanges.jsonl").open("a", encoding="utf-8") as log:
         log.write(json.dumps({"request": text, "reply": answer["plan"]["reply"],
                               "steps": [s["summary"] for s in answer["plan"]["steps"]],
@@ -115,7 +115,9 @@ def test_mixing_requests_change_exactly_what_was_asked(piece: tuple[TestClient, 
     assert all(abs(f - 4) < 0.6 for f in fades), fades
 
     revision = view["revision"]
-    execute(client, ask(client, "undo that"))
+    answer = ask(client, "undo that")
+    assert [s["action"] for s in answer["plan"]["steps"]] == ["undo"], answer["plan"]
+    execute(client, answer)
     view = client.get("/api/project", headers=AUTH).json()
     assert view["revision"] != revision and all(c["fade_out"] == 0 for c in view["clips"])
 
@@ -149,7 +151,11 @@ def test_composition_requests_make_takes_that_replace_one_part(
     answer = ask(client, "Write a new violin part, only in the chorus.")
     steps = answer["plan"]["steps"]
     assert [s["kind"] for s in steps] == ["revise"], answer["plan"]
-    assert steps[0]["request"]["action"] == "regenerate" and steps[0]["request"]["sections"]
+    assert steps[0]["request"]["action"] == "regenerate"
+    comps = client.get("/api/project/compositions", headers=AUTH).json()
+    names = {x["index"]: x["name"] for x in comps[0]["sections"]}
+    chosen = [names[i] for i in steps[0]["request"]["sections"]]
+    assert chosen in (["Climax"], ["Main theme"]), (chosen, list(names.values()))
 
 
 def test_export_and_save_requests(piece: tuple[TestClient, Path]) -> None:

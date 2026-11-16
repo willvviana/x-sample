@@ -182,12 +182,14 @@ def plan_with_model(
     notes: list[str] = []
     devices = ["vulkan", "cpu"] if params.get("backend") == "vulkan" else ["cpu"]
     started = time.monotonic()
+    # The job model stores the schema under `schema_` (`schema` shadows a pydantic name).
+    schema = params.get("schema_") or params["schema"]
     try:
         for device in devices:
             progress(0.1, f"Thinking ({'GPU' if device == 'vulkan' else 'CPU'})")
             attempt = time.monotonic()
             try:
-                text = _complete(paths, work, params["prompt"], params["schema"], device,
+                text = _complete(paths, work, params["prompt"], schema, device,
                                  cancelled, float(params.get("timeout_s", 240)))  # fmt: skip
                 data = extract_json(text)
             except ModelFailed as exc:

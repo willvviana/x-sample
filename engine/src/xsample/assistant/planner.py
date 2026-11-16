@@ -49,7 +49,7 @@ class Context:
     playhead: int = 0
     selection: tuple[str, int, int] | None = None
     compositions: list[Composition] = field(default_factory=list)
-    history: list[tuple[str, str]] = field(default_factory=list)  # (request, reply)
+    history: list[tuple[str, str]] = field(default_factory=list)  # (request, answer JSON)
 
 
 # --- what the model may say -----------------------------------------------------------------
@@ -266,9 +266,17 @@ Rules:
   with a positive by_db, quieter = negative.
 - Reverb and delay amounts are percentages: subtle 15, moderate 30, a lot 50.
 - "Change the ending" or "fade out the end" means fade with track "all" and fade_out_s.
+- "Undo", "undo that", "go back" mean the undo action alone; "redo" the redo action.
+- Sections have the piece's own names. A section the piece does not have (for example
+  "chorus", "verse", "drop") is matched by role: chorus or drop = Climax (or the Main theme
+  when there is no Climax), verse = Main theme, bridge = Development. Never use "Final
+  chord" unless the user asks for the last chord. Say in "reply" which section you used.
 - Generation actions (regenerate_part, replace_instrument, add_instrument) make a take the
   user listens to before it replaces anything.
-- "reply" is one or two short sentences saying what you will do.
+- To switch one effect off, set its amount to 0 with set_effects; effects_off only when the
+  user asks for every effect of a track to be off.
+- "reply" is one or two short sentences saying what you will do (nothing has happened yet:
+  the user confirms the plan first). Every change you mention must be in "actions".
 
 Actions:
 {actions}
@@ -321,9 +329,9 @@ def build_prompt(p: Project, ctx: Context, request: str) -> str:
     turns = [f"<|im_start|>system\n{system}<|im_end|>"]
     for asked, answered in ctx.history[-3:]:
         turns.append(f"<|im_start|>user\n{asked}<|im_end|>")
-        turns.append(
-            f"<|im_start|>assistant\n{json.dumps({'reply': answered, 'actions': []})}<|im_end|>"
-        )
+        # The model's own earlier answer, actions included: replies shown without their actions
+        # taught it to answer the next request with a reply and nothing to do.
+        turns.append(f"<|im_start|>assistant\n{answered}<|im_end|>")
     turns.append(f"<|im_start|>user\n{request.strip()}<|im_end|>")
     turns.append("<|im_start|>assistant\n")
     return "\n".join(turns)
