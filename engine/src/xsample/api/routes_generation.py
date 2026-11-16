@@ -24,6 +24,7 @@ from xsample.analysis.schema import AnalysisResult
 from xsample.api import schemas
 from xsample.generation import arranger, brief, compose_job, composer, runtime
 from xsample.generation import job as generation_job
+from xsample.generation import vocals as vocals_mod
 from xsample.jobs.manager import JobNotFoundError, JobRejectedError
 from xsample.project import layout
 from xsample.project.model import AnalysisCorrections, Project, Source
@@ -114,6 +115,20 @@ class RevisionRequest(_Req):
     sections: list[int] = Field(default_factory=list, max_length=64)
 
 
+class VocalRequest(_Req):
+    """Sung vocals over a composition in the project (ADR-0029). `source_id` is any part of the
+    piece. The lyrics are tagged with the piece's sections or with song parts; sections without
+    lines stay instrumental."""
+
+    source_id: str = Field(min_length=1, max_length=64)
+    lyrics: str = Field(min_length=1, max_length=6000)
+    vocal_kind: Literal["lead", "backing"] = "lead"
+    voice: Literal["female", "male", "any"] = "any"
+    prompt: str = Field("", max_length=300)
+    seed: int | None = Field(None, ge=0, le=2**31 - 1)
+    backend: Literal["auto", "vulkan", "cpu"] = "auto"
+
+
 class CompositionPart(BaseModel):
     source_id: str
     slug: str
@@ -132,6 +147,8 @@ class CompositionInfo(BaseModel):
     sections: list[dict[str, Any]]
     parts: list[CompositionPart]
     instruments_available: list[str]
+    # Empty lyrics with one tag per section that can be sung (ADR-0029).
+    lyrics_template: str = ""
 
 
 class LyricsRequest(_Req):
@@ -722,8 +739,10 @@ def build_generation_router(state: EngineState) -> APIRouter:
                     title=str((score.get("spec") or {}).get("title") or "Composition"),
                     key=score.get("key"), bpm=score.get("bpm"),
                     sections=[{"index": i, "name": s["name"], "start_s": s["start_s"],
-                               "end_s": s["end_s"]}
+                               "end_s": s["end_s"], "role": s.get("role"),
+                               "sung": s.get("role") in vocals_mod.SINGABLE}
                               for i, s in enumerate(score.get("sections") or [])],
+                    lyrics_template=vocals_mod.template(score.get("sections") or []),
                     parts=[CompositionPart(**{k: v for k, v in x.items() if k != "created_at"})
                            for x in entry["parts"]],
                     instruments_available=[i for i in composer.INSTRUMENTS if i not in used],
@@ -845,6 +864,106 @@ def build_generation_router(state: EngineState) -> APIRouter:
         return view(job.snapshot())
 
     state.actions["revise"] = revise
+
+    @api.post(
+        "/project/compositions/vocals",
+        response_model=GenerationJob,
+        status_code=202,
+        tags=["generation"],
+    )
+    def sing(req: VocalRequest) -> GenerationJob:
+        """A lead vocal or harmonies sung by ACE-Step over a composition, on its own track once
+        accepted. The instrumental parts are not changed."""
+        problem = runtime.acestep_problem(paths, need_base=True)
+        if problem is not None:
+            raise ConflictError(problem)
+
+        def plan(root: Path, p: Project) -> dict[str, Any]:
+            try:
+                source = p.source(req.source_id)
+            except KeyError:
+                raise ProjectNotFoundError("That part is not in this project") from None
+            gen = source.generation or {}
+            if gen.get("task") not in ("composition", "composition_revision"):
+                raise ProjectError("Vocals are sung over a Structured Composition")
+            comp = str(gen.get("composition_id") or gen.get("id"))
+            entry = _compositions(root, p).get(comp)
+            if entry is None:
+                raise ConflictError("That piece is no longer on the timeline")
+            newest = max(entry["parts"], key=lambda x: x["created_at"])
+            score = json.loads(_score_path(root, newest["run_id"]).read_text("utf-8"))
+            meta_file = generation_job.take_dir(root, comp) / generation_job.TAKE_META
+            first = json.loads(meta_file.read_text("utf-8")) if meta_file.is_file() else {}
+            trim = float(((first.get("composition") or {}).get("common_trim_db")) or 0.0)
+            context = [p.source(x["source_id"]).media for x in entry["parts"]]
+            if req.vocal_kind == "backing":
+                # Harmonies are sung against the lead as well as the band.
+                context += [
+                    s.media for s in p.sources
+                    if ((s.generation or {}).get("composition") or {}).get("composition_id") == comp
+                    and (s.generation or {}).get("vocal_kind") == "lead"
+                    and any(c.source_id == s.id for c in p.clips)
+                ]  # fmt: skip
+            starts = [c.timeline_start - c.source_in for c in p.clips
+                      if any(c.source_id == x["source_id"] for x in entry["parts"])]  # fmt: skip
+            return {
+                "composition_id": comp,
+                "context": [m.path for m in context if m is not None][:16],
+                "sections": score["sections"],
+                "style": str(score.get("style") or score["spec"]["style"]),
+                "tonic": int(score["spec"]["tonic"]),
+                "mode": str(score["spec"]["mode"]),
+                "voice": req.voice,
+                "place_at": max(0, min(starts)) if starts else 0,
+                "common_trim_db": max(-60.0, min(0.0, trim)),
+                "bpm": round(float(score["bpm"])),
+                "key": str(score["key"]),
+                "title": str(gen.get("title") or score["spec"].get("title") or "Composition"),
+                "seconds": float(score["total_s"]),
+            }
+
+        info = svc.read(plan)
+        try:
+            placed = vocals_mod.place(req.lyrics, info["sections"])
+        except vocals_mod.LyricsError as exc:
+            raise ProjectError(str(exc)) from exc
+        root = svc.root()
+        run_id = uuid.uuid4().hex
+        backend = backend_for(req.backend)
+        label = "Harmonies" if req.vocal_kind == "backing" else "Lead vocal"
+        params: dict[str, Any] = {
+            "project_dir": str(root),
+            "data_dir": str(state.settings.data_dir),
+            "run_id": run_id,
+            "task": "vocals",
+            "engine": "acestep",
+            "backend": backend,
+            "title": label,
+            "prompt": req.prompt.strip(),
+            "lyrics": vocals_mod.stored_lyrics(placed),
+            "vocal_language": "en",
+            "vocal_kind": req.vocal_kind,
+            "fidelity": 0.8,
+            "seed": req.seed if req.seed is not None else secrets.randbelow(2**31),
+            "sample_rate": svc.view_required().sample_rate,
+            "bpm": info.pop("bpm"),
+            "keyscale": info.pop("key"),
+            "timesignature": "4",
+        }
+        seconds = info.pop("seconds")
+        info.pop("title")
+        params["composition"] = info
+        try:
+            job = state.jobs.submit("generate_audio", params)
+        except JobRejectedError as exc:
+            shutil.rmtree(generation_job.take_dir(root, run_id), ignore_errors=True)
+            raise ConflictError(str(exc)) from exc
+        estimates[job.id] = runtime.estimate_seconds(
+            paths, timing_key("vocals", "acestep", backend), seconds
+        )
+        return view(job.snapshot())
+
+    state.actions["sing"] = sing
     state.actions["compositions"] = list_compositions
 
     @api.get("/project/generations", response_model=Generations, tags=["generation"])
@@ -889,6 +1008,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
         folder, meta = take_folder(run_id)
         root = svc.root()
         at = req.at if req is not None and req.at is not None else None
+        if at is None and meta.get("place_at") is not None:
+            at = int(meta["place_at"])  # vocals over a composition start where the piece does
         if at is None:
             parent = meta.get("source_id")
 
@@ -920,6 +1041,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
             "similarity_to_source",
             "created_at",
             "notes",
+            "composition",
+            "vocal_measurements",
         )
         described = {k: meta[k] for k in keep if k in meta}
         rate = svc.view_required().sample_rate

@@ -16,8 +16,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import soundfile as sf
+
 from xsample.audio.errors import AudioError, Cancelled
-from xsample.generation import acestep, arranger, midi, post, runtime
+from xsample.generation import acestep, arranger, midi, post, runtime, vocals
 from xsample.generation.proc import ChildCancelled, ChildFailed, run_child
 from xsample.project import layout
 
@@ -136,6 +138,15 @@ def _run(
         else None
     )
     source_frames = int(params["source_frames"]) if params.get("source_frames") else None
+    comp = params.get("composition")
+    placed: list[vocals.Placed] = []
+    if comp is not None:
+        # Vocals over a composition: the parts as they are in the project are the backing.
+        placed = vocals.place(str(params.get("lyrics", "")), comp["sections"])
+        progress(0.01, "Mixing the parts as the backing")
+        files = [layout.resolve_inside(project, c) for c in comp["context"]]
+        source = work / "backing.wav"
+        source_frames = vocals.mix_parts(files, source, rate, float(comp["common_trim_db"]))
     notes: list[str] = []
     meta: dict[str, Any] = {
         "id": params["run_id"],
@@ -212,21 +223,42 @@ def _run(
         device = "cpu"
         timing_key = "arranger:cpu"
     else:
-        raw, device, timing_key = _run_acestep(
-            params,
-            paths,
-            work,
-            source,
-            reference,
-            fidelity,
-            device,
-            meta,
-            notes,
-            progress,
-            cancelled,
-            check,
-        )
-        if task in ("instrument", "vocals"):
+        attempts = 2 if comp is not None else 1
+        for attempt in range(attempts):
+            run_params = params
+            if attempt:
+                run_params = {**params, "seed": (int(params["seed"]) + 7919) % 2**31}
+                meta["seed"] = run_params["seed"]
+            raw, device, timing_key = _run_acestep(
+                run_params,
+                paths,
+                work,
+                source,
+                reference,
+                fidelity,
+                device,
+                meta,
+                notes,
+                progress,
+                cancelled,
+                check,
+            )
+            if comp is None:
+                break
+            # ACE-Step now and then leaves a lyric section (almost) unsung; one more seed.
+            heard = _sung_fractions(raw, placed, comp)
+            if heard and min(heard) >= 0.1:
+                break
+            if attempt + 1 < attempts:
+                notes.append(
+                    f"Seed {run_params['seed']} left a section with lyrics almost unsung "
+                    f"(voice {min(heard or [0.0]):.0%} of the time); sung again with another seed."
+                )
+        if comp is not None:
+            assert source is not None and source_frames is not None
+            target_frames = source_frames
+            target_peak = None  # its level is set against the band by gate_and_level
+        elif task in ("instrument", "vocals"):
             assert source_frames is not None
             target_frames = source_frames
             target_rms = float(params["source_rms"]) * 10 ** (stem_level_db(fidelity) / 20)
@@ -252,6 +284,26 @@ def _run(
                 f"The model wrote {have / rate:.1f} s; it was cut to the requested "
                 f"{requested:.0f} s with a fade."
             )
+    if comp is not None:
+        assert source is not None
+        # Silence the voice where the piece has no lyrics, then set its level against the
+        # backing inside the sung sections (a lead just under the band, harmonies well under).
+        ranges = vocals.sung_ranges(placed)
+        lead = params.get("vocal_kind") != "backing"
+        resampled = vocals.gate_and_level(
+            resampled, source, work / "gated.wav", ranges, -4.0 if lead else -12.0
+        )
+        meta["composition"] = {
+            "composition_id": comp["composition_id"],
+            "sections": [
+                {"name": p.name, "start_s": p.start_s, "end_s": p.end_s, "lines": p.lines}
+                for p in placed
+            ],
+            "sung_ranges": ranges,
+            "bpm": params.get("bpm"),
+            "key": params.get("keyscale"),
+        }
+        meta["place_at"] = int(comp["place_at"])
     out = folder / TAKE_AUDIO
     measurements = post.finish_take(
         resampled,
@@ -261,8 +313,17 @@ def _run(
         target_peak=None if target_rms is not None else target_peak,
         fade_out_s=fade,
     )
-    if measurements["silent_fraction"] > 0.9:
+    if measurements["silent_fraction"] > 0.9 and comp is None:
         raise AudioError("The model produced (almost) only silence; nothing was added")
+    if comp is not None:
+        audio, got = sf.read(out, dtype="float32", always_2d=True)
+        meta["vocal_measurements"] = vocals.measure(
+            audio.T, got, int(comp["tonic"]), str(comp["mode"]), placed
+        )
+        sung = [s["voiced_fraction"] for s in meta["vocal_measurements"]["sections"]
+                if s["lines"]]  # fmt: skip
+        if not sung or max(sung) < 0.1:
+            raise AudioError("The model sang (almost) nothing where the lyrics are")
     if compare_with is not None:
         meta["similarity_to_source"] = post.similarity(compare_with, out)
     wall = time.monotonic() - started
@@ -280,6 +341,13 @@ def _run(
     (folder / TAKE_META).write_text(json.dumps(meta, indent=1), "utf-8")
     progress(1.0, "Done")
     return {"run_id": params["run_id"], "take": meta}
+
+
+def _sung_fractions(raw: Path, placed: list[vocals.Placed], comp: dict[str, Any]) -> list[float]:
+    """Voiced fraction of each section with lyrics in a raw vocal stem."""
+    audio, got = sf.read(raw, dtype="float32", always_2d=True)
+    m = vocals.measure(audio.T, got, int(comp["tonic"]), str(comp["mode"]), placed)
+    return [float(x["voiced_fraction"]) for x in m["sections"] if x["lines"]]
 
 
 def _run_acestep(
@@ -370,6 +438,15 @@ def _run_acestep(
             )
             caption = base + (f", {prompt}" if prompt else "")
             request["lyrics"] = lyrics
+            comp = params.get("composition")
+            if comp is not None:
+                placed = vocals.place(lyrics, comp["sections"])
+                request["lyrics"] = vocals.ace_lyrics(placed)
+                caption = vocals.caption(
+                    "backing" if backing else "lead", comp.get("voice", "any"),
+                    str(comp["style"]), float(params.get("bpm") or 0),
+                    str(params.get("keyscale") or ""), prompt,
+                )  # fmt: skip
             request["vocal_language"] = params.get("vocal_language") or "en"
         request.update({"task_type": "lego", "track": track, "caption": caption})
         src_audio = prepare(source, "source.wav")

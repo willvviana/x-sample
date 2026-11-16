@@ -58,6 +58,11 @@ class ClipRef(_P):
     clip_id: str = Id
 
 
+class LyricsSection(_P):
+    section: str = Field(min_length=1, max_length=60)
+    lines: list[str] = Field(min_length=1, max_length=16)
+
+
 class ClipSplit(_P):
     clip_id: str = Id
     at: int = Field(ge=0)
@@ -210,6 +215,18 @@ def _unlink(p: Project, a: ClipRef) -> str:
     return f"{len(ops.unlink_clips(p, a.clip_id))} clip(s) unlinked"
 
 
+def _lyrics(p: Project, a: LyricsSection) -> str:
+    from xsample.generation import vocals
+
+    try:
+        p.lyrics = vocals.set_section(p.lyrics, a.section, a.lines)
+    except vocals.LyricsError as exc:
+        raise ProjectError(str(exc)) from exc
+    ops.log(p, "lyrics.edit", characters=len(p.lyrics))
+    lines = next(ls for t, ls in vocals.blocks(p.lyrics) if t == a.section)
+    return f"[{a.section}] has {len(lines)} line(s): " + " / ".join(lines)[:200]
+
+
 @dataclass(frozen=True)
 class Tool:
     params: type[_P]
@@ -233,6 +250,7 @@ TOOLS: dict[str, Tool] = {
     "clip.move": Tool(ClipMove, _move, "clip position, with linked clips"),
     "clip.delete": Tool(ClipRef, _delete, "removes one clip (files are kept)"),
     "clip.unlink": Tool(ClipRef, _unlink, "removes a link"),
+    "lyrics.section": Tool(LyricsSection, _lyrics, "the lyrics of one section"),
     "history.undo": Tool(NoParams, None, "restores the state before the last edit"),
     "history.redo": Tool(NoParams, None, "applies the undone edit again"),
 }

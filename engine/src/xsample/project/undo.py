@@ -30,7 +30,8 @@ from xsample.project.model import (
 UNDO_FILE = "project.json.undo"
 UNDO_VERSION = 1
 MAX_STEPS = 100
-EDITABLE = ("name", "tracks", "clips", "samples", "analysis", "master")
+# lyrics: added with sung vocals (ADR-0029); steps stored before have no lyrics and keep them.
+EDITABLE = ("name", "tracks", "clips", "samples", "analysis", "master", "lyrics")
 # Dragging a fader sends many small updates; they are one step.
 COALESCE = frozenset({"track.update", "clip.mix", "master.update"})
 
@@ -69,6 +70,7 @@ _ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "samples": TypeAdapter(list[Sample]),
     "analysis": TypeAdapter(dict[str, AnalysisCorrections]),
     "master": TypeAdapter(Master),
+    "lyrics": TypeAdapter(str),
 }
 
 
@@ -78,7 +80,7 @@ def apply_state(p: Project, state: dict[str, Any]) -> Project:
     candidate = p.model_copy(deep=True)
     try:
         for key in EDITABLE:
-            if key in state:  # a step stored by an older engine has no master: keep it
+            if key in state:  # a step stored by an older engine has no master or lyrics: keep them
                 setattr(candidate, key, _ADAPTERS[key].validate_python(state[key]))
     except ValidationError as exc:
         raise StaleStep(str(exc.errors(include_url=False)[0]["msg"])) from exc

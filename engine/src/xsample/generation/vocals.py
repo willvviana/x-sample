@@ -1,0 +1,377 @@
+"""Sung vocals over a Structured Composition (Phase 4, ADR-0029).
+
+The composition knows its tempo, key and sections; the lyrics are written per section. This
+module turns them into the request ACE-Step 1.5 (`lego`, base model) sings from, and measures
+what came back. It does not judge how the voice sounds and it cannot tell whether the words
+are the lyrics: that needs a speech recogniser (not installed, see docs/V030.md).
+
+Lyrics format (also what the project stores in `Project.lyrics`)::
+
+    [Main theme]
+    Morning light on the window
+    ...
+    [Climax]
+    Hold on, hold on
+
+A tag names a section of the piece (`[Climax]`) or a song part (`[Verse]`, `[Chorus]`, ...),
+which is matched to the first section that plays that part and has no lines yet. Lines before
+any tag go to the first section that can be sung. Sections without lines are instrumental: the
+vocal stem is silenced there (with short fades), so the voice enters with the lyrics.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+
+# The song part each composer section plays (the composer writes instrumental forms).
+SONG_PART = {
+    "intro": "Intro", "theme": "Verse", "counter": "Verse", "variation": "Verse",
+    "build": "Pre-Chorus", "peak": "Chorus", "development": "Bridge", "bridge": "Bridge",
+    "resolution": "Verse", "interlude": "Interlude", "outro": "Outro", "final": "Outro",
+}  # fmt: skip
+SINGABLE = {"theme", "counter", "variation", "build", "peak", "development", "bridge",
+            "resolution"}  # fmt: skip
+ALIASES = {"verse": "Verse", "chorus": "Chorus", "pre-chorus": "Pre-Chorus",
+           "prechorus": "Pre-Chorus", "bridge": "Bridge", "hook": "Chorus", "refrain": "Chorus",
+           "outro": "Outro", "intro": "Intro"}  # fmt: skip
+MAX_LINES = 64
+PEAK = 0.3  # -10.5 dBFS: a vocal stem's peak, so that band + voice keep their headroom
+MAX_LINE = 120
+_TAG = re.compile(r"^\[(.{1,60})\]$")
+# Letters (any script), digits, spaces and ordinary punctuation; nothing that looks like markup.
+_LINE = re.compile("^[\\w\\s'’,.!?;:()\\-\"…]+$", re.UNICODE)  # noqa: RUF001
+SCALE = {"major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10)}
+NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+class LyricsError(ValueError):
+    """Lyrics that cannot be sung over this piece; the message says why."""
+
+
+@dataclass
+class Placed:
+    """The lyrics of one section of the piece."""
+
+    index: int
+    name: str
+    role: str
+    start_s: float
+    end_s: float
+    lines: list[str] = field(default_factory=list)
+
+    @property
+    def part(self) -> str:
+        return SONG_PART.get(self.role, "Verse")
+
+
+def template(sections: list[dict[str, Any]]) -> str:
+    """Empty lyrics with one tag per section that can be sung, to fill in."""
+    return "\n\n".join(f"[{s['name']}]" for s in sections if s.get("role") in SINGABLE)
+
+
+def place(lyrics: str, sections: list[dict[str, Any]]) -> list[Placed]:
+    """Lyrics per section of the piece. Raises LyricsError with the reason when they don't fit."""
+    placed = [Placed(i, str(s["name"]), str(s["role"]), float(s["start_s"]), float(s["end_s"]))
+              for i, s in enumerate(sections)]  # fmt: skip
+    by_name = {p.name.lower(): p for p in placed}
+    current: Placed | None = None
+    count = 0
+    for raw in lyrics.replace("\r", "").split("\n"):
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        tag = _TAG.match(line)
+        if tag:
+            label = tag.group(1).strip()
+            current = by_name.get(label.lower())
+            if current is None:
+                part = ALIASES.get(re.sub(r"\s*\d+$", "", label.lower()))
+                current = next((p for p in placed if p.part == part and p.role in SINGABLE
+                                and not p.lines), None)  # fmt: skip
+                if current is None:
+                    names = ", ".join(p.name for p in placed if p.role in SINGABLE)
+                    raise LyricsError(f"[{label}] is not a section of this piece (it has: {names})")
+            if current.role not in SINGABLE:
+                raise LyricsError(f"The {current.name.lower()} is instrumental in this piece")
+            continue
+        if len(line) > MAX_LINE:
+            raise LyricsError(f"A line is longer than {MAX_LINE} characters")
+        if not _LINE.match(line):
+            raise LyricsError(f"This line has characters that cannot be sung: {line[:40]}")
+        if current is None:
+            current = next((p for p in placed if p.role in SINGABLE), None)
+            if current is None:
+                raise LyricsError("This piece has no section that can be sung")
+        current.lines.append(line)
+        count += 1
+        if count > MAX_LINES:
+            raise LyricsError(f"At most {MAX_LINES} lines")
+    if count == 0:
+        raise LyricsError("There are no lyrics to sing")
+    for p in placed:
+        seconds = p.end_s - p.start_s
+        words = sum(len(x.split()) for x in p.lines)
+        # About three words a second is already a fast pop vocal.
+        if words > max(4.0, 3.0 * seconds):
+            raise LyricsError(
+                f"The {p.name.lower()} lasts {seconds:.0f} s; {words} words will not fit"
+            )
+    return placed
+
+
+def blocks(text: str) -> list[tuple[str, list[str]]]:
+    """Stored lyrics as (tag, lines) in order; lines before any tag have the tag ""."""
+    out: list[tuple[str, list[str]]] = []
+    for raw in text.replace("\r", "").split("\n"):
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        tag = _TAG.match(line)
+        if tag:
+            out.append((tag.group(1).strip(), []))
+        elif out:
+            out[-1][1].append(line)
+        else:
+            out.append(("", [line]))
+    return out
+
+
+def check_lines(lines: list[str]) -> list[str]:
+    clean = [" ".join(x.split()) for x in lines if x.strip()]
+    if not clean:
+        raise LyricsError("There are no lines")
+    if len(clean) > 16:
+        raise LyricsError("At most 16 lines per section")
+    for line in clean:
+        if len(line) > MAX_LINE or not _LINE.match(line) or _TAG.match(line):
+            raise LyricsError(f"This line cannot be sung: {line[:40]}")
+    return clean
+
+
+def set_section(text: str, section: str, lines: list[str]) -> str:
+    """The stored lyrics with one section's lines replaced (added when it has none)."""
+    clean = check_lines(lines)
+    out = [(t, ls) for t, ls in blocks(text) if t.lower() != section.lower()]
+    out.append((section, clean))
+    return "\n\n".join((f"[{t}]\n" if t else "") + "\n".join(ls) for t, ls in out)
+
+
+def ace_lyrics(placed: list[Placed]) -> str:
+    """The lyrics in ACE-Step's form: song-part tags in the order of the piece."""
+    out: list[str] = []
+    for p in placed:
+        if p.lines:
+            out += [f"[{p.part}]", *p.lines, ""]
+        elif p.role in ("intro", "interlude", "outro", "final") or p.role in SINGABLE:
+            tag = "[Instrumental]" if p.role in SINGABLE else f"[{p.part}]"
+            if not out or out[-1] != tag:
+                out += [tag, ""]
+    return "\n".join(out).strip()
+
+
+def stored_lyrics(placed: list[Placed]) -> str:
+    """The lyrics as the project keeps them: tagged with the piece's section names."""
+    return "\n\n".join(f"[{p.name}]\n" + "\n".join(p.lines) for p in placed if p.lines)
+
+
+def sung_ranges(placed: list[Placed], lead_in_s: float = 0.4) -> list[tuple[float, float]]:
+    """Where the vocal may sound: the sections with lines, merged, with a short lead-in."""
+    out: list[tuple[float, float]] = []
+    for p in placed:
+        if not p.lines:
+            continue
+        a, b = max(0.0, p.start_s - lead_in_s), p.end_s
+        if out and a <= out[-1][1] + 1e-6:
+            out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
+def gate(audio: np.ndarray, rate: int, ranges: list[tuple[float, float]],
+         fade_s: float = 0.25, tail_s: float = 1.5) -> np.ndarray:  # fmt: skip
+    """Silence (channels, samples) audio outside `ranges`; a held last note may ring `tail_s`."""
+    n = audio.shape[-1]
+    env = np.zeros(n, np.float32)
+    fade = max(1, int(fade_s * rate))
+    for a, b in ranges:
+        i, j = int(a * rate), min(n, int((b + tail_s) * rate))
+        if i >= n:
+            continue
+        env[i:j] = 1.0
+        ramp = np.linspace(0.0, 1.0, min(fade, j - i), dtype=np.float32)
+        env[i : i + len(ramp)] = np.minimum(env[i : i + len(ramp)], ramp)
+        k = min(n, j + fade)
+        env[j:k] = np.maximum(env[j:k], np.linspace(1.0, 0.0, k - j, dtype=np.float32))
+    return (audio * env).astype(np.float32)
+
+
+def mix_parts(files: list[Path], dst: Path, rate: int, trim_db: float) -> int:
+    """Sum the composition's part files (as the project has them) into a stereo backing.
+
+    Returns its length in frames. Parts that are not at the project rate are refused: they
+    were all written by the composer at the project rate."""
+    frames = 0
+    for f in files:
+        info = sf.info(f)
+        if info.samplerate != rate:
+            raise LyricsError("A part of the piece is not at the project's sample rate")
+        frames = max(frames, info.frames)
+    gain = np.float32(10 ** (trim_db / 20))
+    readers = [sf.SoundFile(f) for f in files]
+    try:
+        with sf.SoundFile(dst, "w", samplerate=rate, channels=2, subtype="FLOAT") as out:
+            for start in range(0, frames, 1 << 16):
+                n = min(1 << 16, frames - start)
+                total = np.zeros((n, 2), np.float32)
+                for r in readers:
+                    block = r.read(n, dtype="float32", always_2d=True)
+                    if block.shape[1] == 1:
+                        block = np.repeat(block, 2, axis=1)
+                    total[: len(block)] += block[:, :2]
+                out.write(total * gain)
+    finally:
+        for r in readers:
+            r.close()
+    return frames
+
+
+def _rms_inside(audio: np.ndarray, rate: int, ranges: list[tuple[float, float]]) -> float:
+    parts = [audio[:, int(a * rate) : int(b * rate)] for a, b in ranges]
+    parts = [p for p in parts if p.size]
+    if not parts:
+        return 0.0
+    joined = np.concatenate(parts, axis=1)
+    return float(np.sqrt(np.mean(joined.astype(np.float64) ** 2)))
+
+
+def gate_and_level(raw: Path, backing: Path, dst: Path, ranges: list[tuple[float, float]],
+                   level_db: float) -> Path:  # fmt: skip
+    """The vocal silenced outside `ranges`, at `level_db` against the backing's RMS inside
+    them, its peak never above `PEAK` (the composer's band peaks at -3 dBFS: the two together
+    must not clip). Whole-file reads: a song is minutes long."""
+    audio, rate = sf.read(raw, dtype="float32", always_2d=True)
+    back, back_rate = sf.read(backing, dtype="float32", always_2d=True)
+    if back_rate != rate:
+        raise LyricsError("The backing and the vocal have different sample rates")
+    gated = gate(audio.T, rate, ranges)
+    voice = _rms_inside(gated, rate, ranges)
+    band = _rms_inside(back.T, rate, ranges)
+    if voice < 1e-5:
+        raise LyricsError("The model sang (almost) nothing where the lyrics are")
+    gain = (band * 10 ** (level_db / 20)) / voice if band > 0 else 0.5 / float(np.abs(gated).max())
+    peak = float(np.abs(gated).max()) * gain
+    if peak > PEAK:
+        gain *= PEAK / peak
+    sf.write(dst, (gated * np.float32(gain)).T, rate, subtype="FLOAT")
+    return dst
+
+
+def caption(kind: str, voice: str, style: str, bpm: float, key: str, prompt: str) -> str:
+    who = {"female": "female", "male": "male"}.get(voice, "")
+    if kind == "backing":
+        text = f"soft {who} background vocal harmonies, layered, airy, subtle".replace("  ", " ")
+    else:
+        text = f"{who} lead vocal, expressive singing voice, clear diction, in tune".strip()
+    words = {"ballad": "ballad", "pop": "pop", "jazz": "jazz", "ambient": "ambient"}
+    text += f", {words.get(style, style)}, {round(bpm)} bpm, {key}"
+    return text + (f", {prompt}" if prompt else "")
+
+
+# --- measurements (no judgement of the sound) -----------------------------------------------
+def yin(
+    x: np.ndarray,
+    rate: int,
+    fmin: float = 80.0,
+    fmax: float = 1000.0,
+    hop_s: float = 0.01,
+    frame_s: float = 0.04,
+    threshold: float = 0.15,
+) -> np.ndarray:
+    """Fundamental frequency per hop, 0 where unvoiced (de Cheveigné and Kawahara's YIN)."""
+    frame, hop = int(frame_s * rate), int(hop_s * rate)
+    lag_max, lag_min = int(rate / fmin), int(rate / fmax)
+    win = frame + lag_max
+    n = 1 + max(0, (len(x) - win) // hop)
+    out = np.zeros(n)
+    lags = np.arange(lag_max + 1)
+    for i in range(n):
+        seg = x[i * hop : i * hop + win].astype(np.float64)
+        if len(seg) < win or np.sqrt(np.mean(seg[:frame] ** 2)) < 1e-3:
+            continue
+        # r(tau) = sum over the first `frame` samples of x[j] * x[j + tau]
+        head = np.fft.rfft(seg[:frame], 2 * win)
+        acf = np.fft.irfft(np.conj(head) * np.fft.rfft(seg, 2 * win))[: lag_max + 1]
+        energy = np.concatenate([[0.0], np.cumsum(seg**2)])
+        d = energy[frame] + (energy[lags + frame] - energy[lags]) - 2 * acf
+        d[0] = 0.0
+        cmnd = d * lags / np.maximum(np.cumsum(d), 1e-12)
+        cmnd[0] = 1.0
+        below = np.where(cmnd[lag_min:] < threshold)[0]
+        if not len(below):
+            continue
+        t = int(below[0] + lag_min)
+        while t + 1 <= lag_max and cmnd[t + 1] < cmnd[t]:
+            t += 1
+        shift = 0.0
+        if 0 < t < lag_max:
+            a, b, c = cmnd[t - 1], cmnd[t], cmnd[t + 1]
+            denom = a - 2 * b + c
+            shift = 0.5 * (a - c) / denom if denom else 0.0
+        out[i] = rate / (t + shift)
+    return out
+
+
+def resample(x: np.ndarray, rate: int, to: int) -> np.ndarray:
+    """Band-limited resampling by FFT (for measuring a clip of a few minutes)."""
+    n = round(len(x) * to / rate)
+    spec = np.fft.rfft(x)
+    keep = n // 2 + 1
+    spec = spec[:keep] if keep <= len(spec) else np.pad(spec, (0, keep - len(spec)))
+    return np.fft.irfft(spec, n) * (n / len(x))
+
+
+def measure(audio: np.ndarray, rate: int, tonic: int, mode: str,
+            placed: list[Placed]) -> dict[str, Any]:  # fmt: skip
+    """Pitch and placement of a vocal stem (channels, samples): numbers, not a verdict."""
+    mono = audio.mean(axis=0)
+    x = resample(mono, rate, 16000)
+    f0 = yin(x, 16000)
+    hop = 0.01
+    voiced = f0 > 0
+    t = np.arange(len(f0)) * hop
+    out: dict[str, Any] = {"voiced_fraction": round(float(voiced.mean()), 3) if len(f0) else 0}
+    if voiced.sum() >= 10:
+        midi = 69 + 12 * np.log2(f0[voiced] / 440.0)
+        cents = 100 * (midi - np.round(midi))
+        pcs = np.round(midi).astype(int) % 12
+        full = np.full(len(f0), np.nan)
+        full[voiced] = midi
+        w = int(0.06 / hop)
+        held = sum(
+            1 for i in np.where(voiced)[0]
+            if np.all(np.isfinite(seg := full[max(0, i - w) : i + w + 1])) and np.ptp(seg) < 0.5
+        )  # fmt: skip
+        median = int(np.round(np.median(midi)))
+        out.update({
+            "median_abs_cents_from_semitone": round(float(np.median(np.abs(cents))), 1),
+            "in_key_fraction": round(float(np.isin((pcs - tonic) % 12, SCALE[mode]).mean()), 3),
+            "held_note_fraction": round(held / int(voiced.sum()), 3),
+            "range_semitones": round(float(np.percentile(midi, 95) - np.percentile(midi, 5)), 1),
+            "median_note": f"{NAMES[median % 12]}{median // 12 - 1}",
+        })  # fmt: skip
+    rows = []
+    for p in placed:
+        inside = (t >= p.start_s) & (t < p.end_s)
+        rows.append({
+            "section": p.name, "lines": len(p.lines),
+            "voiced_fraction": round(float(voiced[inside].mean()), 3) if inside.any() else 0.0,
+        })  # fmt: skip
+    out["sections"] = rows
+    return out

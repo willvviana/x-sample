@@ -19,6 +19,10 @@ export function CompositionPanel({ client, project, onError }: Props) {
   const [sections, setSections] = useState<Record<string, number[]>>({});
   const [instrument, setInstrument] = useState<Record<string, string>>({});
   const [started, setStarted] = useState<string>();
+  // Lyrics being edited, per piece; saved to the project (one undo step) before singing.
+  const [lyrics, setLyrics] = useState<Record<string, string>>({});
+  const [voice, setVoice] = useState<"female" | "male" | "any">("female");
+  const [kind, setKind] = useState<"lead" | "backing">("lead");
 
   const load = useCallback(() => {
     client.compositions().then(setComps, () => {
@@ -41,6 +45,34 @@ export function CompositionPanel({ client, project, onError }: Props) {
         onError(e instanceof Error ? e.message : String(e));
       },
     );
+  };
+
+  const fail = (e: unknown) => {
+    onError(e instanceof Error ? e.message : String(e));
+  };
+
+  const sing = (c: CompositionInfo) => {
+    const text = lyrics[c.composition_id] ?? (project.lyrics || c.lyrics_template);
+    const part = c.parts[0];
+    if (!part) return;
+    setStarted(undefined);
+    client
+      .saveLyrics(text)
+      .then(() =>
+        client.singComposition({
+          source_id: part.source_id,
+          lyrics: text,
+          voice,
+          vocal_kind: kind,
+          prompt: "",
+          backend: "auto",
+        }),
+      )
+      .then(() => {
+        setStarted(
+          `${kind === "lead" ? "Lead vocal" : "Harmonies"}: ACE-Step is singing (about a minute on the GPU). The take appears in the AI studio to listen to and accept.`,
+        );
+      }, fail);
   };
 
   return (
@@ -125,6 +157,73 @@ export function CompositionPanel({ client, project, onError }: Props) {
               );
             })}
           </ul>
+          <div className="vocals" data-testid="composition-vocals">
+            <label htmlFor={`lyrics-${c.composition_id}`}>
+              Lyrics (one [section] tag per part of the piece; untagged sections stay instrumental)
+            </label>
+            <textarea
+              id={`lyrics-${c.composition_id}`}
+              rows={8}
+              value={lyrics[c.composition_id] ?? (project.lyrics || c.lyrics_template)}
+              onChange={(e) => {
+                setLyrics({ ...lyrics, [c.composition_id]: e.target.value });
+              }}
+              data-testid="composition-lyrics"
+            />
+            <p>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  client
+                    .saveLyrics(lyrics[c.composition_id] ?? (project.lyrics || c.lyrics_template))
+                    .then(() => {
+                      setStarted("Lyrics saved in the project.");
+                    }, fail);
+                }}
+                data-testid="composition-save-lyrics"
+              >
+                Save lyrics
+              </button>{" "}
+              <select
+                aria-label="Voice"
+                value={voice}
+                onChange={(e) => {
+                  setVoice(e.target.value as "female" | "male" | "any");
+                }}
+                data-testid="composition-voice"
+              >
+                <option value="female">Female voice</option>
+                <option value="male">Male voice</option>
+                <option value="any">Any voice</option>
+              </select>{" "}
+              <select
+                aria-label="Vocal part"
+                value={kind}
+                onChange={(e) => {
+                  setKind(e.target.value as "lead" | "backing");
+                }}
+                data-testid="composition-vocal-kind"
+              >
+                <option value="lead">Lead vocal</option>
+                <option value="backing">Harmonies (sung against the lead)</option>
+              </select>{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  sing(c);
+                }}
+                data-testid="composition-sing"
+              >
+                Sing the lyrics
+              </button>
+            </p>
+            <p className="small muted">
+              ACE-Step 1.5 sings over the piece as it is in the project, on its own track once
+              accepted. Pitch and placement are measured; whether every word is sung as written is
+              not verified yet.
+            </p>
+          </div>
           {c.instruments_available.length > 0 && c.parts[0] && (
             <p>
               <select

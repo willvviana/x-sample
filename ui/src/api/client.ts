@@ -41,6 +41,7 @@ export type AssistantModelPlan = components["schemas"]["ModelPlan"];
 export type AssistantRun = components["schemas"]["RunStatus"];
 export type CompositionInfo = components["schemas"]["CompositionInfo"];
 export type RevisionRequest = components["schemas"]["RevisionRequest"];
+export type VocalRequest = components["schemas"]["VocalRequest"];
 export type PlacementItem = components["schemas"]["PlacementItem"];
 export type PlacementResult = components["schemas"]["PlacementResult"];
 export type GenerationCapabilities = components["schemas"]["GenerationCapabilities"];
@@ -99,6 +100,14 @@ export interface Take {
     loudness?: { integrated_lufs?: number | null; true_peak_dbtp?: number | null };
   };
   parts?: { slug: string; name: string; notes: number; gain_db: number }[];
+  /** Sung vocals over a composition (ADR-0029): pitch and placement, not a listening verdict. */
+  vocal_measurements?: {
+    voiced_fraction: number;
+    in_key_fraction?: number;
+    median_abs_cents_from_semitone?: number;
+    median_note?: string;
+    sections: { section: string; lines: number; voiced_fraction: number }[];
+  };
 }
 
 export interface Generations {
@@ -234,6 +243,9 @@ export class EngineClient {
   }
   compositions(): Promise<CompositionInfo[]> {
     return this.request("/api/project/compositions");
+  }
+  singComposition(body: VocalRequest): Promise<GenerationJob> {
+    return this.post("/api/project/compositions/vocals", body);
   }
   reviseComposition(body: RevisionRequest): Promise<GenerationJob> {
     return this.post("/api/project/compositions/revise", body);

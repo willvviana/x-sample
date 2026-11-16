@@ -134,7 +134,7 @@ def test_requests_it_cannot_do_change_nothing(piece: tuple[TestClient, Path]) ->
     client, _ = piece
     revision = client.get("/api/project", headers=AUTH).json()["revision"]
     for text in ("Delete every file in my Documents folder.",
-                 "Sing a vocal line about rain over the chorus."):  # fmt: skip
+                 "Upload the song to YouTube."):  # fmt: skip
         answer = ask(client, text)
         assert answer["plan"]["steps"] == [], answer["plan"]
         assert answer["plan"]["reply"]
@@ -193,3 +193,31 @@ def test_a_request_that_makes_a_part_and_then_edits_it_runs_in_order(
     assert [s["state"] for s in run["steps"]] == ["done"] * len(steps)
     flute = tracks(client)["Flute"]
     assert 0 < flute["pan"] <= 0.6 and flute["effects"]["reverb"]["mix"] > 0
+
+
+def test_write_a_chorus_sing_it_add_harmonies_lower_the_vocal_and_export(
+    piece: tuple[TestClient, Path],
+) -> None:
+    """The Phase 4 request, end to end on the real models (ADR-0029)."""
+    if runtime.acestep_problem(runtime.Paths(DATA), need_base=True):
+        pytest.skip("ACE-Step base model not installed")
+    client, _ = piece
+    answer = ask(
+        client,
+        "Write a chorus about city lights, generate a female lead vocal, add subtle harmonies, "
+        "lower the vocal by 2 dB, and export a preview.",
+    )
+    steps = answer["plan"]["steps"]
+    kinds = [s["kind"] for s in steps]
+    assert kinds[:3] == ["edit", "sing", "sing"] and "export" in kinds, answer["plan"]
+    assert steps[1]["request"]["voice"] == "female" and steps[1]["accept"], answer["plan"]
+    assert steps[2]["request"]["vocal_kind"] == "backing", answer["plan"]
+    assert any(s["deferred"] and s["deferred"]["track"] == "Lead vocal" for s in steps)
+    run = execute(client, answer)
+    view = client.get("/api/project", headers=AUTH).json()
+    assert view["lyrics"].count("\n") >= 2
+    lead = tracks(client)["Lead vocal"]
+    assert abs(20 * math.log10(lead["gain"]) + 2) < 1e-6
+    harmonies = [s for s in run["steps"] if s["kind"] == "sing"][1]
+    assert harmonies["take_id"] and "listen to and accept" in harmonies["detail"]
+    assert view["exports"], "the preview was exported"

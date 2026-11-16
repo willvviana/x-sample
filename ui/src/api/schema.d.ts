@@ -1277,6 +1277,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/compositions/vocals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Sing
+     * @description A lead vocal or harmonies sung by ACE-Step over a composition, on its own track once
+     *     accepted. The instrumental parts are not changed.
+     */
+    post: operations["sing_api_project_compositions_vocals_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/generations/{run_id}/audio": {
     parameters: {
       query?: never;
@@ -1966,6 +1987,11 @@ export interface components {
       parts: components["schemas"]["CompositionPart"][];
       /** Instruments Available */
       instruments_available: string[];
+      /**
+       * Lyrics Template
+       * @default
+       */
+      lyrics_template: string;
     };
     /** CompositionPart */
     CompositionPart: {
@@ -3035,7 +3061,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "edit" | "revise" | "export" | "save" | "history";
+      kind: "edit" | "revise" | "sing" | "export" | "save" | "history";
       /**
        * Consequential
        * @default false
@@ -3055,6 +3081,8 @@ export interface components {
       deferred?: {
         [key: string]: unknown;
       } | null;
+      /** Creates */
+      creates?: string | null;
     };
     /** ProbeRecord */
     ProbeRecord: {
@@ -4253,6 +4281,43 @@ export interface components {
       publishable: boolean | null;
       /** Blockers */
       blockers: string[];
+    };
+    /**
+     * VocalRequest
+     * @description Sung vocals over a composition in the project (ADR-0029). `source_id` is any part of the
+     *     piece. The lyrics are tagged with the piece's sections or with song parts; sections without
+     *     lines stay instrumental.
+     */
+    VocalRequest: {
+      /** Source Id */
+      source_id: string;
+      /** Lyrics */
+      lyrics: string;
+      /**
+       * Vocal Kind
+       * @default lead
+       * @enum {string}
+       */
+      vocal_kind: "lead" | "backing";
+      /**
+       * Voice
+       * @default any
+       * @enum {string}
+       */
+      voice: "female" | "male" | "any";
+      /**
+       * Prompt
+       * @default
+       */
+      prompt: string;
+      /** Seed */
+      seed?: number | null;
+      /**
+       * Backend
+       * @default auto
+       * @enum {string}
+       */
+      backend: "auto" | "vulkan" | "cpu";
     };
   };
   responses: never;
@@ -6675,6 +6740,39 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["RevisionRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  sing_api_project_compositions_vocals_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VocalRequest"];
       };
     };
     responses: {

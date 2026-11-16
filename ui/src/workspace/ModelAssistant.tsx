@@ -26,6 +26,7 @@ const RUN_STATE: Record<string, string> = {
 
 const KIND_NOTE: Record<string, string> = {
   revise: "generation: waits for it and checks the result",
+  sing: "ACE-Step sings (about a minute): waits for it and checks the result",
   export: "starts an export",
   save: "saves the project",
 };

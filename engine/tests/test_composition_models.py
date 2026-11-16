@@ -329,3 +329,86 @@ def test_a_confirmed_plan_generates_checks_accepts_and_then_edits_the_new_part(
     status = run.status()
     assert status.state == "cancelled" and status.steps[1].state == "skipped", status
     assert not client.get("/api/project", headers=AUTH).json()["tracks"][0]["muted"]
+
+
+VOCAL_LYRICS = """[Verse]
+Morning light on the window
+Coffee cooling in my hand
+Every road I never wandered
+Brings me back to where I stand
+
+[Chorus]
+Hold on, hold on
+The night is almost gone
+Hold on, hold on
+We sing until the dawn"""
+
+
+def test_a_lead_vocal_is_sung_over_a_composition_on_its_own_track(
+    studio: tuple[TestClient, Path],
+) -> None:
+    """ACE-Step sings real lyrics over a short piece (ADR-0029): the take is placed with the
+    piece, silent where there are no lyrics, measured, and ordinary project content after."""
+    if runtime.acestep_problem(runtime.Paths(DATA), need_base=True):
+        pytest.skip("ACE-Step base model not installed")
+    client, root = studio
+    request = {"description": "pop", "style": "pop", "bpm": 128, "key": "A minor",
+               "duration_s": 50, "seed": 3, "instruments": ["piano", "bass", "drums"]}  # fmt: skip
+    r = client.post("/api/project/compositions", headers=AUTH, json=request)
+    take = finished(client, r.json()["id"])["take"]
+    view = _accepted(client, take["id"], 3)
+    piano = next(s["id"] for s in view["sources"] if s["generation"]["part"] == "piano")
+    comps = client.get("/api/project/compositions", headers=AUTH).json()
+    assert comps[0]["lyrics_template"] == "[Main theme]\n\n[Climax]"
+
+    # Lyrics the piece cannot take are refused before anything runs.
+    bad = {"source_id": piano, "lyrics": "[Drop]\nla"}
+    assert (
+        client.post("/api/project/compositions/vocals", headers=AUTH, json=bad).status_code == 422
+    )
+
+    body = {"source_id": piano, "lyrics": VOCAL_LYRICS, "voice": "female", "seed": 5}
+    r = client.post("/api/project/compositions/vocals", headers=AUTH, json=body)
+    assert r.status_code == 202, r.text
+    job = finished(client, r.json()["id"], 900)
+    assert job["state"] == "succeeded", job
+    take = job["take"]
+    m, v = take["measurements"], take["vocal_measurements"]
+    assert m["clipped_samples"] == 0 and m["peak_dbfs"] <= -10.4  # headroom for the band
+    assert take["lyrics"].startswith("[Main theme]\nMorning light")
+    rows = {x["section"]: x["voiced_fraction"] for x in v["sections"]}
+    assert rows["Main theme"] > 0.3 and rows["Climax"] > 0.3, v
+    assert rows["Introduction"] < 0.05 and rows["Final chord"] == 0.0, v  # gated
+    assert v["in_key_fraction"] > 0.8, v
+    duration = view["length_samples"] / RATE
+    assert abs(m["duration_s"] - duration) < 0.05
+
+    view = _accepted(client, take["id"], 4)
+    vocal = view["tracks"][3]
+    assert vocal["name"] == "Lead vocal"
+    clip = next(c for c in view["clips"] if c["track_id"] == vocal["id"])
+    first = next(c for c in view["clips"] if c["source_id"] == piano)
+    assert clip["timeline_start"] == first["timeline_start"]
+    source = next(s for s in view["sources"] if s["id"] == clip["source_id"])
+    assert (
+        source["generation"]["composition"]["sections"][1]["lines"][0]
+        == "Morning light on the window"
+    )
+    # The instrumental parts are unchanged; the vocal is an ordinary track (gain, undo, export).
+    assert [t["name"] for t in view["tracks"][:3]] == ["Piano", "Bass", "Drums"]
+    r = client.patch(f"/api/project/tracks/{vocal['id']}", headers=AUTH, json={"gain": 0.79})
+    assert r.status_code == 200
+    client.post("/api/project/undo", headers=AUTH)
+    assert client.get("/api/project", headers=AUTH).json()["tracks"][3]["gain"] == 1.0
+    # The mix with the voice, exported as it is: nothing clips.
+    end = client.get("/api/project", headers=AUTH).json()["length_samples"]
+    body = {"kind": "selection", "start": 0, "end": end, "name": "with vocal"}
+    r = client.post("/api/project/exports", headers=AUTH, json=body)
+    exported = wait_for_job(client, r.json()["id"], AUTH, 300)
+    assert exported["state"] == "succeeded", exported
+    out = client.get("/api/project", headers=AUTH).json()["exports"][-1]["processing"]["output"]
+    assert out["clipped_samples"] == 0, out
+    client.post("/api/project/save", headers=AUTH)
+    client.post("/api/project/close", headers=AUTH)
+    reopened = client.post("/api/projects/open", headers=AUTH, json={"path": str(root)}).json()
+    assert [t["name"] for t in reopened["tracks"]] == ["Piano", "Bass", "Drums", "Lead vocal"]

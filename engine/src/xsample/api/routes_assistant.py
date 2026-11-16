@@ -175,6 +175,7 @@ def build_assistant_router(state: EngineState) -> APIRouter:
             selection=(sel.track_id, sel.start, sel.end) if sel is not None else None,
             compositions=_compositions(),
             history=list(history.get(root, [])),
+            request=req.text,
         )
         prompt, schema = svc.read(
             lambda _r, p: (planner.build_prompt(p, ctx, req.text), planner.schema(p, ctx))

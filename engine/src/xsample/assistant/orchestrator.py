@@ -135,12 +135,37 @@ def check_take(take: dict[str, Any], piece_s: float | None) -> str | None:
     return None
 
 
+def check_vocal_take(take: dict[str, Any]) -> str | None:
+    """Why a sung take should not go into the project, or None. Measurements only: they
+    cannot tell whether the words are the lyrics."""
+    m = take.get("measurements") or {}
+    if (m.get("clipped_samples") or 0) > 0:
+        return f"the vocal has {m['clipped_samples']} clipped samples"
+    v = take.get("vocal_measurements") or {}
+    sung = [s for s in v.get("sections") or [] if s.get("lines")]
+    if not sung:
+        return "nothing was sung"
+    quiet = [s["section"] for s in sung if s.get("voiced_fraction", 0) < 0.1]
+    if quiet:
+        return "almost no singing in " + ", ".join(quiet)
+    if (v.get("in_key_fraction") or 0) < 0.6:
+        return f"only {v.get('in_key_fraction')} of the sung pitch is in the key"
+    return None
+
+
 def _generate(engine: Engine, run: Run, index: int, step: planner.PlannedStep) -> None:
-    from xsample.api.routes_generation import RevisionRequest
+    from xsample.api.routes_generation import RevisionRequest, VocalRequest
 
     assert step.request is not None
-    job = engine.actions["revise"](RevisionRequest.model_validate(step.request))
-    run.set(index, job_id=job.id, detail="writing and rendering")
+    if step.kind == "sing":
+        # The lyrics as the project has them now: an earlier step of the plan may have written them.
+        lyrics = engine.svc.view_required().lyrics
+        body = VocalRequest.model_validate({**step.request, "lyrics": lyrics or " "})
+        job = engine.actions["sing"](body)
+        run.set(index, job_id=job.id, detail="singing (about a minute on the GPU)")
+    else:
+        job = engine.actions["revise"](RevisionRequest.model_validate(step.request))
+        run.set(index, job_id=job.id, detail="writing and rendering")
     snap = _wait(engine, run, job.id)
     if snap["state"] != "succeeded":
         raise Halt(f"generation {snap['state']}: {snap.get('error') or snap.get('message')}")
@@ -149,7 +174,10 @@ def _generate(engine: Engine, run: Run, index: int, step: planner.PlannedStep) -
     take_id = str(take.get("id") or snap["params"]["run_id"])
     run.set(index, take_id=take_id)
     piece = (take.get("measurements") or {}).get("duration_s")
-    problem = check_take(take, float(piece) if piece else None)
+    if step.kind == "sing":
+        problem = check_vocal_take(take)
+    else:
+        problem = check_take(take, float(piece) if piece else None)
     if problem is not None:
         raise Halt(f"the take was made but not used: {problem}")
     if not step.accept:
@@ -241,7 +269,7 @@ def execute(engine: Engine, run: Run) -> None:
                 _edits(engine, run, group)
                 continue
             run.set(index, state="running")
-            if step.kind == "revise":
+            if step.kind in ("revise", "sing"):
                 _generate(engine, run, index, step)
             elif step.kind == "export":
                 from xsample.api import schemas

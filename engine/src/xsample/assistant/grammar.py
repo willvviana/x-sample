@@ -409,7 +409,7 @@ def _clause(p: Project, text: str, ctx: Context) -> list[Step]:
         ]
 
     m = None
-    if not re.search(r"(out|off)", low):
+    if not re.search(r"\b(out|off)\b", low):
         m = re.fullmatch(r"(?:split|cut) (?:(.+) )?(?:at|@) (.+)", t, flags=re.I) or re.fullmatch(
             r"(?:split|cut)(?: (.+))?()", t, flags=re.I
         )

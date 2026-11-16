@@ -163,6 +163,24 @@ class GenerateParams(_Params):
     bpm: int | None = Field(None, ge=30, le=300)
     keyscale: str | None = Field(None, max_length=20)
     timesignature: str | None = Field(None, pattern=r"^[2-9]$")
+    # Vocals over a Structured Composition (ADR-0029): the parts are mixed in the worker as
+    # the backing, the lyrics are placed on the piece's sections.
+    composition: VocalCompositionParams | None = None
+
+
+class VocalCompositionParams(_Params):
+    composition_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    context: list[str] = Field(min_length=1, max_length=16)  # project-relative part files
+    sections: list[dict[str, Any]] = Field(min_length=1, max_length=256)
+    style: str = Field(max_length=20)
+    tonic: int = Field(ge=0, le=11)
+    mode: Literal["minor", "major"]
+    voice: Literal["female", "male", "any"] = "any"
+    place_at: int = Field(0, ge=0)
+    common_trim_db: float = Field(0.0, ge=-60.0, le=0.0)
+
+
+GenerateParams.model_rebuild()
 
 
 class RevisionParams(_Params):

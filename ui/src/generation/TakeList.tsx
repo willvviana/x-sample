@@ -183,6 +183,23 @@ export function TakeList({
                   separate tracks: {take.parts.map((part) => part.name).join(", ")}
                 </p>
               )}
+              {take.vocal_measurements && (
+                <p className="small" data-testid="take-vocal">
+                  Sung in:{" "}
+                  {take.vocal_measurements.sections
+                    .filter((s) => s.lines > 0)
+                    .map(
+                      (s) =>
+                        `${s.section} (voice ${String(Math.round(s.voiced_fraction * 100))}% of the time)`,
+                    )
+                    .join(", ")}
+                  {take.vocal_measurements.in_key_fraction !== undefined &&
+                    ` · ${String(Math.round(take.vocal_measurements.in_key_fraction * 100))}% of the sung pitch in the key`}
+                  {take.vocal_measurements.median_note &&
+                    ` · around ${take.vocal_measurements.median_note}`}
+                  . Whether every word is the lyric is not verified: listen.
+                </p>
+              )}
               <div className="row wrap">
                 <button
                   type="button"

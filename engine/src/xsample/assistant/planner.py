@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -50,6 +51,7 @@ class Context:
     selection: tuple[str, int, int] | None = None
     compositions: list[Composition] = field(default_factory=list)
     history: list[tuple[str, str]] = field(default_factory=list)  # (request, answer JSON)
+    request: str = ""  # the user's words, for checks the schema cannot express
 
 
 # --- what the model may say -----------------------------------------------------------------
@@ -93,6 +95,11 @@ ACTIONS_HELP: dict[str, str] = {
     "named sections); the result is a take to listen to and accept",
     "replace_instrument": "play a composition part with another instrument (a take)",
     "add_instrument": "add an instrument part to the composition (a take)",
+    "write_lyrics": "write the lyrics of one section of the composition yourself: lines are "
+    "short singable lines (4 to 8 lines of 5 to 9 words, rhyming when it fits)",
+    "sing": "a voice sings the project's lyrics over the composition (a take): part lead or "
+    "harmonies (harmonies are sung against the lead vocal); voice female, male or any. "
+    "The new track is 'Lead vocal' or 'Harmonies'",
     "export": "export the whole mix as a file; master=true makes it -14 LUFS",
     "save": "save the project",
     "undo": "undo the last edit",
@@ -105,6 +112,10 @@ def schema(p: Project, ctx: Context) -> dict[str, Any]:
     # Tracks that exist, and the tracks a generation step of the plan can create, so a plan
     # can make a part and then edit it.
     future = {composer.INSTRUMENTS[i]["label"] for c in ctx.compositions for i in c.available}
+    if ctx.compositions:
+        future |= {"Lead vocal", "Harmonies"}
+    sung = [s["name"] for c in ctx.compositions for s in c.sections if s.get("sung")]
+    lyric_sections = sorted(set(sung)) + (["Verse", "Chorus", "Bridge"] if sung else [])
     names = sorted({t.name for t in p.tracks} | {str(n) for n in future}) or ["(no tracks)"]
     track = {"enum": names}
     track_or_all = {"enum": [*names, "all"]}
@@ -169,6 +180,24 @@ def schema(p: Project, ctx: Context) -> dict[str, Any]:
             ["track", "instrument"],
         ),
         _obj("add_instrument", {"instrument": instrument}, ["instrument"]),
+        _obj(
+            "write_lyrics",
+            {
+                "section": {"enum": lyric_sections or ["(none)"]},
+                "lines": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 80},
+                    "minItems": 1,
+                    "maxItems": 8,
+                },
+            },
+            ["section", "lines"],
+        ),
+        _obj(
+            "sing",
+            {"part": {"enum": ["lead", "harmonies"]}, "voice": {"enum": ["female", "male", "any"]}},
+            ["part", "voice"],
+        ),
         _obj(
             "export",
             {"format": {"enum": ["wav", "flac", "mp3"]}, "master": {"type": "boolean"}},
@@ -277,6 +306,11 @@ Rules:
 - Generation actions (regenerate_part, replace_instrument, add_instrument) make a take. A
   plan may then edit the new part by its track name (an added flute is the track "Flute"):
   put those actions after the generation action.
+- Singing: lyrics are written with write_lyrics (you write the lines), then sung with sing.
+  "Harmonies", "backing vocals", "backing singers" or "choir" = sing with part "harmonies",
+  never an instrument. "The vocal", "the voice", "the singer" = the track "Lead vocal".
+  "Female"/"woman" = voice female, "male"/"man" = voice male. Only sing again what the user
+  asks for: harmonies alone do not need a new lead when the track "Lead vocal" exists.
 - To switch one effect off, set its amount to 0 with set_effects; effects_off only when the
   user asks for every effect of a track to be off.
 - "reply" is one or two short sentences saying what you will do (nothing has happened yet:
@@ -309,11 +343,22 @@ EXAMPLES: list[tuple[str, dict[str, Any]]] = [
         },
     ),
     (
-        "write lyrics about the sea",
+        "write a short verse about the sea and have a man sing it",
         {
-            "reply": "I can't write lyrics from here; that is done in the AI studio. "
-            "Nothing was changed.",
-            "actions": [],
+            "reply": "Writing a four-line verse about the sea, then a male lead vocal sings it.",
+            "actions": [
+                {
+                    "action": "write_lyrics",
+                    "section": "Verse",
+                    "lines": [
+                        "Salt on the wind and the harbour lights",
+                        "Waves keep the time through the summer nights",
+                        "Every tide brings a song to shore",
+                        "Calling me back to the sea once more",
+                    ],
+                },
+                {"action": "sing", "part": "lead", "voice": "male"},
+            ],
         },
     ),
 ]
@@ -347,7 +392,7 @@ def build_prompt(p: Project, ctx: Context, request: str) -> str:
 class PlannedStep(BaseModel):
     action: str
     summary: str  # what the step will do, in words, with the resolved values
-    kind: Literal["edit", "revise", "export", "save", "history"]
+    kind: Literal["edit", "revise", "sing", "export", "save", "history"]
     consequential: bool = False
     edit: tools.StepIn | None = None
     request: dict[str, Any] | None = None  # for revise and export: the request body
@@ -355,6 +400,8 @@ class PlannedStep(BaseModel):
     accept: bool = False
     # An edit of a track an earlier step of the plan creates: resolved when the run gets there.
     deferred: dict[str, Any] | None = None
+    # The track a generation step creates once its take is accepted.
+    creates: str | None = None
 
 
 class ModelPlan(BaseModel):
@@ -362,6 +409,16 @@ class ModelPlan(BaseModel):
     steps: list[PlannedStep]
     problems: list[str]  # proposed actions the engine refused, and why
     interpreter: str
+
+
+# Song-part words and the composer roles they mean, in order of preference.
+SONG_WORDS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "chorus": (("peak",), ("theme", "counter")),
+    "drop": (("peak",), ("theme", "counter")),
+    "hook": (("peak",), ("theme", "counter")),
+    "verse": (("theme", "counter"),),
+    "bridge": (("development", "bridge"),),
+}
 
 
 class _Refused(Exception):
@@ -499,6 +556,73 @@ def _resolve_one(p: Project, ctx: Context, a: dict[str, Any]) -> list[PlannedSte
                 summary=f"Write a {inst} part for '{comp.title}' (a take to listen to and accept)",
                 kind="revise",
                 request=body,
+                creates=str(composer.INSTRUMENTS[inst]["label"]),
+            )
+        ]
+    if kind == "write_lyrics":
+        if not ctx.compositions:
+            raise _Refused("there is no Structured Composition to write lyrics for")
+        comp = ctx.compositions[0]
+        sung = [s for s in comp.sections if s.get("sung")]
+        asked = str(a["section"])
+        target = next((s for s in sung if s["name"].lower() == asked.lower()), None)
+        if target is None:
+            song_part = {"verse": "Verse", "chorus": "Chorus", "bridge": "Bridge"}.get(
+                asked.lower()
+            )
+            roles = {"Verse": ("theme", "counter", "variation", "resolution"),
+                     "Chorus": ("peak", "build"), "Bridge": ("development", "bridge")}  # fmt: skip
+            target = next(
+                (s for s in sung if s.get("role") in roles.get(song_part or "", ())), None
+            )
+            if target is None and song_part == "Chorus" and sung:
+                target = sung[-1]  # a short piece without a climax: its last sung section
+        if target is None:
+            raise _Refused(f"the piece has no section to sing as '{asked}'")
+        sung_lines = [str(x) for x in a["lines"]]
+        from xsample.generation import vocals
+
+        try:
+            sung_lines = vocals.check_lines(sung_lines)
+        except vocals.LyricsError as exc:
+            raise _Refused(str(exc)) from exc
+        sec_name = str(target["name"])
+        return [
+            PlannedStep(
+                action=kind,
+                summary=f"Lyrics for {sec_name}: " + " / ".join(sung_lines),
+                kind="edit",
+                edit=tools.StepIn(
+                    tool="lyrics.section",
+                    params={"section": sec_name, "lines": sung_lines},
+                    summary=f"lyrics for {sec_name}",
+                ),
+            )
+        ]
+    if kind == "sing":
+        if not ctx.compositions:
+            raise _Refused("there is no Structured Composition to sing over")
+        comp = ctx.compositions[0]
+        lead = a["part"] == "lead"
+        label = "Lead vocal" if lead else "Harmonies"
+        voice = str(a["voice"])
+        body = {
+            "source_id": comp.parts[0]["source_id"],
+            "vocal_kind": "lead" if lead else "backing",
+            "voice": voice,
+        }
+        who = "" if voice == "any" else f"{voice} "
+        return [
+            PlannedStep(
+                action=kind,
+                summary=(
+                    f"Sing the lyrics as a {who}lead vocal" if lead else f"Sing {who}harmonies"
+                )
+                + f" over '{comp.title}' (a take to listen to and accept)",
+                kind="sing",
+                request=body,
+                consequential=True,
+                creates=label,
             )
         ]
     if kind == "fade" and a.get("track") == "all":
@@ -648,6 +772,23 @@ def _resolve_one(p: Project, ctx: Context, a: dict[str, Any]) -> list[PlannedSte
             missing = [s for s in wanted if s not in index]
             if missing:
                 raise _Refused(f"the piece has no section called {', '.join(missing)}")
+            # The user named a song part ("only in the chorus"): the engine maps it by role
+            # itself (the rule in the prompt), whatever sections the model listed.
+            said = [w for w in SONG_WORDS if re.search(rf"\b{w}\b", ctx.request.lower())]
+            if len(said) == 1:
+                for roles_wanted in SONG_WORDS[said[0]]:
+                    found = [str(s["name"]) for s in comp.sections if s.get("role") in roles_wanted]
+                    if found:
+                        wanted = found[:1]
+                        break
+            section_roles = {s["name"]: s.get("role") for s in comp.sections}
+            asked_chord = any(w in ctx.request.lower() for w in ("chord", "last bar", "very end"))
+            if wanted and all(section_roles.get(s) == "final" for s in wanted) and not asked_chord:
+                # The one-bar final chord is never what "the chorus" or "the end" means.
+                body_sections = [s for s in comp.sections if s.get("role") == "peak"] or [
+                    s for s in comp.sections if s.get("role") in ("theme", "counter")
+                ]
+                wanted = [str(s["name"]) for s in body_sections[:1]] or wanted
             body = {
                 "source_id": part["source_id"],
                 "action": "regenerate",
@@ -675,6 +816,18 @@ def _resolve_one(p: Project, ctx: Context, a: dict[str, Any]) -> list[PlannedSte
     raise _Refused(f"'{kind}' is not an action X-Sample has")
 
 
+def _needs(maker: PlannedStep) -> None:
+    """A later step depends on what `maker` generates: check its take and accept it."""
+    if not maker.accept:
+        maker.accept = True
+        maker.summary = (
+            maker.summary.replace(" (a take to listen to and accept)", "").replace(
+                " (a take to accept)", ""
+            )
+            + ", check it and add it to the project"
+        )
+
+
 def resolve(p: Project, data: dict[str, Any], ctx: Context, interpreter: str) -> ModelPlan:
     """Check every proposed action against the project; refuse what does not fit."""
     reply = str(data.get("reply") or "").strip()[:400]
@@ -691,15 +844,7 @@ def resolve(p: Project, data: dict[str, Any], ctx: Context, interpreter: str) ->
             continue
         name = action.get("track")
         if isinstance(name, str) and name not in existing and name in made:
-            maker = made[name]
-            if not maker.accept:
-                maker.accept = True
-                maker.summary = (
-                    maker.summary.replace(" (a take to listen to and accept)", "").replace(
-                        " (a take to accept)", ""
-                    )
-                    + ", check it and add it to the project"
-                )
+            _needs(made[name])
             words = ", ".join(f"{k} {v}" for k, v in action.items() if k not in ("action", "track"))
             steps.append(PlannedStep(
                 action=str(action.get("action")), kind="edit", deferred=dict(action),
@@ -711,9 +856,22 @@ def resolve(p: Project, data: dict[str, Any], ctx: Context, interpreter: str) ->
             new = _resolve_one(p, ctx, action)
             steps += new
             for step in new:
-                if step.kind == "revise" and step.request and step.request.get("instrument"):
-                    label = composer.INSTRUMENTS[str(step.request["instrument"])]["label"]
-                    made[str(label)] = step
+                if step.kind == "sing":
+                    lyrics_ready = bool(p.lyrics.strip()) or any(
+                        s.edit is not None and s.edit.tool == "lyrics.section" for s in steps
+                    )
+                    if not lyrics_ready:
+                        raise _Refused("there are no lyrics yet; write them first")
+                    if step.request and step.request["vocal_kind"] == "backing":
+                        lead_made = made.get("Lead vocal")
+                        if lead_made is not None:
+                            _needs(lead_made)
+                        elif not any(t.name == "Lead vocal" for t in p.tracks):
+                            raise _Refused(
+                                "harmonies are sung against a lead vocal; sing the lead first"
+                            )
+                if step.creates:
+                    made[step.creates] = step
         except _Refused as exc:
             problems.append(f"{action.get('action', 'Action')}: {exc}")
         except (KeyError, TypeError, ValueError) as exc:
