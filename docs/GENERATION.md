@@ -12,7 +12,7 @@ online service is called.
 | Music from a description | **Working** | ACE-Step 1.5 turbo, 5 s to 8 min |
 | Add an instrument on its own track | **Working** | ACE-Step 1.5 base (`lego`), or the arranger (notes from the analysis, SoundFont) |
 | Sung lead / background vocals from lyrics | **Partial** | ACE-Step 1.5 base (`lego`, vocals / backing vocals). Audio is produced and placed; whether the words are sung intelligibly has not been measured or listened to |
-| Sung vocals over a Structured Composition | **Working, words not verified** (ADR-0029, docs/V030.md Phase 4) | ACE-Step 1.5 base (`lego`) over the piece, lyrics per section, silenced outside them, pitch and placement measured |
+| Sung vocals over a Structured Composition | **Working; words right in some takes** (ADR-0029, docs/V030.md Phase 4) | ACE-Step 1.5 base (`lego`, guidance 7) over the piece, lyrics per section, silenced outside them, pitch and placement measured; Whisper (evaluation only) median WER 0.36 over eight seeds, best 0.05 |
 | Lyrics from a description | **Partial** | ACE-Step language model. On this GPU its Vulkan output fails the text check and it runs on CPU (about 40 s). Languages can mix in the result |
 | Genre / style transformation | **Working** | ACE-Step 1.5 turbo (`cover`, `cover-nofsq`), driven by fidelity |
 | Music following a reference | **Working** | same, with the reference as the conditioning audio |

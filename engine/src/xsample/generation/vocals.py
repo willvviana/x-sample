@@ -43,6 +43,14 @@ ALIASES = {"verse": "Verse", "chorus": "Chorus", "pre-chorus": "Pre-Chorus",
 MAX_LINES = 64
 PEAK = 0.3  # -10.5 dBFS: a vocal stem's peak, so that band + voice keep their headroom
 MAX_LINE = 120
+# The DiT's classifier-free guidance for sung stems. acestep.cpp defaults to 1.0 (no guidance)
+# for every model; at 7.0 the median word error rate of lead takes against their lyrics fell
+# from about 0.8 to about 0.4 over the same eight seeds (Whisper, docs/V030.md), for about twice
+# the generation time.
+GUIDANCE = 7.0
+UNSUNG = 0.1  # a section with lyrics voiced less than this is "unsung"
+# Median sung pitch (MIDI) expected for a requested voice: C4-C6 female, C2-G4 male.
+REGISTER = {"female": (60, 84), "male": (36, 67)}
 _TAG = re.compile(r"^\[(.{1,60})\]$")
 # Letters (any script), digits, spaces and ordinary punctuation; nothing that looks like markup.
 _LINE = re.compile("^[\\w\\s'’,.!?;:()\\-\"…]+$", re.UNICODE)  # noqa: RUF001
@@ -337,6 +345,23 @@ def resample(x: np.ndarray, rate: int, to: int) -> np.ndarray:
     return np.fft.irfft(spec, n) * (n / len(x))
 
 
+def retry_reason(m: dict[str, Any], voice: str) -> str | None:
+    """Why a take is worth singing again with another seed, or None.
+
+    Both rules come from the 2026-11-17 measurements (docs/V030.md): sections with lyrics left
+    (almost) unsung, and a median sung pitch outside the asked voice's usual range (pitch does
+    not decide a voice's gender; it is the measurable part of "female" or "male")."""
+    sung = [s["voiced_fraction"] for s in m.get("sections", []) if s["lines"]]
+    if sung and min(sung) < UNSUNG:
+        return f"a section with lyrics was almost unsung (voice {min(sung):.0%} of the time)"
+    median = m.get("median_midi")
+    if median is not None:
+        low, high = REGISTER.get(voice, (0, 127))
+        if not low <= median <= high:
+            return f"the {voice} voice sang around {m['median_note']}, outside its usual range"
+    return None
+
+
 def measure(audio: np.ndarray, rate: int, tonic: int, mode: str,
             placed: list[Placed]) -> dict[str, Any]:  # fmt: skip
     """Pitch and placement of a vocal stem (channels, samples): numbers, not a verdict."""
@@ -365,6 +390,7 @@ def measure(audio: np.ndarray, rate: int, tonic: int, mode: str,
             "held_note_fraction": round(held / int(voiced.sum()), 3),
             "range_semitones": round(float(np.percentile(midi, 95) - np.percentile(midi, 5)), 1),
             "median_note": f"{NAMES[median % 12]}{median // 12 - 1}",
+            "median_midi": median,
         })  # fmt: skip
     rows = []
     for p in placed:

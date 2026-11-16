@@ -51,6 +51,17 @@ Hold on, hold on
 We sing until the dawn"""
 
 
+def crop_spans(
+    placed: list[vocals.Placed], per_section: bool
+) -> list[tuple[float, float, list[vocals.Placed]]]:
+    """Stretches of the piece to sing over (lead_crop variants; rejected 2026-11-17: the
+    words got worse), each with the sections whose lines it carries."""
+    sung = [p for p in placed if p.lines]
+    groups = [[p] for p in sung] if per_section else ([sung] if sung else [])
+    end = max((p.end_s for p in placed), default=0.0)
+    return [(max(0.0, g[0].start_s - 0.7), min(end, g[-1].end_s + 2.0), g) for g in groups]
+
+
 def onsets(x: np.ndarray, rate: int) -> np.ndarray:
     """Onset times (s) from rises of a log-energy envelope (10 ms hops, 80 ms apart)."""
     hop = int(0.01 * rate)
@@ -123,6 +134,8 @@ def main() -> None:
     ap.add_argument("--seconds", type=float, default=50.0)
     ap.add_argument("--device", default="vulkan")
     ap.add_argument("--voice", default="female")
+    ap.add_argument("--caption-voice", default="", help="replaces the voice words of the caption")
+    ap.add_argument("--guidance", type=float, default=0.0, help="DiT guidance (0 = default)")
     args = ap.parse_args()
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -179,15 +192,46 @@ def main() -> None:
             try:
                 kind = "backing" if variant == "backing" else "lead"
                 cap = vocals.caption(kind, args.voice, "pop", score["bpm"], score["key"], "")
+                if args.caption_voice:
+                    cap = args.caption_voice + cap[cap.index(",") :]
                 common = {
                     "seed": seed, "bpm": round(score["bpm"]), "keyscale": score["key"],
                     "timesignature": "4", "vocal_language": "en", "lyrics": ace,
                 }  # fmt: skip
-                if variant in ("lead", "backing", "lead_nogate"):
+                if args.guidance > 0:
+                    common["guidance_scale"] = args.guidance
+                if variant in ("lead", "backing", "lead_nogate", "lead_plain"):
                     track = "backing_vocals" if kind == "backing" else "vocals"
                     req = {**common, "task_type": "lego", "track": track, "caption": cap,
                            "synth_model": runtime.DIT_BASE}  # fmt: skip
+                    if variant == "lead_plain":  # only the sung parts, no [Intro]/[Outro] tags
+                        req["lyrics"] = vocals.ace_lyrics([q for q in placed if q.lines])
                     wav, used = synth(req, backing)
+                elif variant in ("lead_crop", "lead_crop_sections"):
+                    # lego over the backing cut to the sung span (or to each sung section):
+                    # the model hears only the music it should sing over, then the result
+                    # is put back at its place. (lego regions do not work in the pinned
+                    # acestep.cpp: the region's frames are never set for lego.)
+                    full, r = sf.read(backing, dtype="float32", always_2d=True)
+                    total = np.zeros((full.shape[1], full.shape[0]), np.float32)
+                    for gi, (a, b, group) in enumerate(
+                        crop_spans(placed, variant == "lead_crop_sections")
+                    ):
+                        w = work / f"g{gi}"
+                        w.mkdir(exist_ok=True)
+                        i, j = int(a * r), min(len(full), int(b * r))
+                        sf.write(w / "crop.wav", full[i:j], r, subtype="FLOAT")
+                        req = {**common, "lyrics": vocals.ace_lyrics(group), "task_type": "lego",
+                               "track": "vocals", "caption": cap,
+                               "synth_model": runtime.DIT_BASE}  # fmt: skip
+                        part_wav, used = synth(req, w / "crop.wav", None, w)
+                        y, _ = sf.read(part_wav, dtype="float32", always_2d=True)
+                        n = min(len(y), j - i)
+                        placed_y = np.zeros_like(total)
+                        placed_y[:, i : i + n] = y[:n].T
+                        total += vocals.gate(placed_y, r, vocals.sung_ranges(group))
+                    wav = work / "joined.wav"
+                    sf.write(wav, total.T, r, subtype="FLOAT")
                 else:
                     if variant == "cover_extract":
                         song_req = {**common, "task_type": "cover-nofsq",
@@ -207,7 +251,7 @@ def main() -> None:
                     wav, _ = synth(ex, keep)
                 audio, rate = sf.read(wav, dtype="float32", always_2d=True)
                 stem = audio.T
-                if variant in ("lead", "backing"):
+                if variant in ("lead", "backing", "lead_plain"):
                     stem = vocals.gate(stem, rate, ranges)
                 peak = float(np.abs(stem).max())
                 if peak > 0.89:  # the engine's take limit (-1 dBFS)

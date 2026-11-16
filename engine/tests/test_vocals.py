@@ -178,3 +178,20 @@ def test_singing_without_lyrics_or_harmonies_without_a_lead_are_refused(
         plan = svc.read(lambda _r, p, a=actions: planner.resolve(
             p, {"reply": "", "actions": a}, ctx, "t"))  # fmt: skip
         assert any(why in x for x in plan.problems), plan.problems
+
+
+def test_a_take_is_sung_again_when_a_lyric_section_is_unsung_or_the_register_is_off() -> None:
+    def m(sung: float, midi: int | None) -> dict[str, object]:
+        out: dict[str, object] = {"sections": [{"lines": 4, "voiced_fraction": 0.8},
+                                               {"lines": 4, "voiced_fraction": sung},
+                                               {"lines": 0, "voiced_fraction": 0.0}]}  # fmt: skip
+        if midi is not None:
+            out.update(median_midi=midi, median_note=f"midi {midi}")
+        return out
+
+    assert vocals.retry_reason(m(0.7, 65), "female") is None
+    assert "unsung" in str(vocals.retry_reason(m(0.05, 65), "female"))
+    assert "outside its usual range" in str(vocals.retry_reason(m(0.7, 57), "female"))  # A3
+    assert "outside its usual range" in str(vocals.retry_reason(m(0.7, 70), "male"))
+    assert vocals.retry_reason(m(0.7, 57), "any") is None
+    assert vocals.retry_reason(m(0.7, None), "female") is None  # nothing voiced to measure

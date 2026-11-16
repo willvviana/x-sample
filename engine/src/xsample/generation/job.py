@@ -245,15 +245,15 @@ def _run(
             )
             if comp is None:
                 break
-            # ACE-Step now and then leaves a lyric section (almost) unsung; one more seed.
-            heard = _sung_fractions(raw, placed, comp)
-            if heard and min(heard) >= 0.1:
+            # ACE-Step now and then leaves a lyric section (almost) unsung or sings far from
+            # the asked voice's range; one more seed (vocals.retry_reason).
+            reason = vocals.retry_reason(_raw_measure(raw, placed, comp), str(comp.get("voice")))
+            if reason is None:
                 break
             if attempt + 1 < attempts:
-                notes.append(
-                    f"Seed {run_params['seed']} left a section with lyrics almost unsung "
-                    f"(voice {min(heard or [0.0]):.0%} of the time); sung again with another seed."
-                )
+                notes.append(f"Seed {run_params['seed']}: {reason}; sung again with another seed.")
+            else:
+                notes.append(f"Seed {run_params['seed']}: {reason} (kept: no attempts left).")
         if comp is not None:
             assert source is not None and source_frames is not None
             target_frames = source_frames
@@ -343,11 +343,10 @@ def _run(
     return {"run_id": params["run_id"], "take": meta}
 
 
-def _sung_fractions(raw: Path, placed: list[vocals.Placed], comp: dict[str, Any]) -> list[float]:
-    """Voiced fraction of each section with lyrics in a raw vocal stem."""
+def _raw_measure(raw: Path, placed: list[vocals.Placed], comp: dict[str, Any]) -> dict[str, Any]:
+    """Pitch and placement of a raw (not yet gated) vocal stem."""
     audio, got = sf.read(raw, dtype="float32", always_2d=True)
-    m = vocals.measure(audio.T, got, int(comp["tonic"]), str(comp["mode"]), placed)
-    return [float(x["voiced_fraction"]) for x in m["sections"] if x["lines"]]
+    return vocals.measure(audio.T, got, int(comp["tonic"]), str(comp["mode"]), placed)
 
 
 def _run_acestep(
@@ -448,6 +447,7 @@ def _run_acestep(
                     str(params.get("keyscale") or ""), prompt,
                 )  # fmt: skip
             request["vocal_language"] = params.get("vocal_language") or "en"
+            request["guidance_scale"] = vocals.GUIDANCE
         request.update({"task_type": "lego", "track": track, "caption": caption})
         src_audio = prepare(source, "source.wav")
         meta["fidelity_mapping"] = (

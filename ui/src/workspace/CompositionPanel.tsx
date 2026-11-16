@@ -70,7 +70,7 @@ export function CompositionPanel({ client, project, onError }: Props) {
       )
       .then(() => {
         setStarted(
-          `${kind === "lead" ? "Lead vocal" : "Harmonies"}: ACE-Step is singing (about a minute on the GPU). The take appears in the AI studio to listen to and accept.`,
+          `${kind === "lead" ? "Lead vocal" : "Harmonies"}: ACE-Step is singing (about 1-2 minutes on the GPU). The take appears in the AI studio to listen to and accept.`,
         );
       }, fail);
   };

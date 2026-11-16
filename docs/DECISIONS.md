@@ -378,6 +378,7 @@ Template:
 - Not established: that the words are the lyrics (no speech recogniser is installed; see docs/V030.md for the proposal awaiting approval), timing against the beat (the onset measure did not separate from chance), naturalness, and how any of it sounds (nobody has listened).
 - Alternatives considered: a full song with vocals then ACE-Step `extract` (weak, above); `text2music` with lyrics (vocals mixed into new music, not over the composition); a separate singing-voice synthesis model (none installed; reuse first, as asked).
 - Consequences: one more consequential generation per vocal (about 60 s on the RX 5700 XT for 50 s); harmonies need an accepted lead; the vocal's quality is entirely ACE-Step's.
+- Addendum (2026-11-17, Whisper evaluation approved by the owner, docs/V030.md): sung stems now run with `guidance_scale` 7.0 (acestep.cpp defaults to 1.0, no guidance); the mean word error rate of eight lead takes against their lyrics fell from 0.74 to 0.34, for about twice the generation time. A take is sung once more when a lyric section is unsung or its median note is outside the asked voice's usual range. Cutting the backing to the sung span or per section made the words worse and was rejected; lego regions do not work in the pinned acestep.cpp. Speech recognition stays an evaluation tool (`engine/tools/eval_asr.py`), not part of generation.
 
 ## Backlog (decisions not yet made)
 - Desktop packaging: Tauri vs Electron vs browser-only.

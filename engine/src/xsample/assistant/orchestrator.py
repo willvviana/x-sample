@@ -162,7 +162,7 @@ def _generate(engine: Engine, run: Run, index: int, step: planner.PlannedStep) -
         lyrics = engine.svc.view_required().lyrics
         body = VocalRequest.model_validate({**step.request, "lyrics": lyrics or " "})
         job = engine.actions["sing"](body)
-        run.set(index, job_id=job.id, detail="singing (about a minute on the GPU)")
+        run.set(index, job_id=job.id, detail="singing (about 1-2 minutes on the GPU)")
     else:
         job = engine.actions["revise"](RevisionRequest.model_validate(step.request))
         run.set(index, job_id=job.id, detail="writing and rendering")
