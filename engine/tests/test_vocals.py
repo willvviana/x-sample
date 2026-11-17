@@ -15,6 +15,7 @@ import soundfile as sf
 from tests.test_linked_editing import Linked, linked  # noqa: F401  (fixture)
 from tests.test_stems import project, service  # noqa: F401  (fixtures)
 from xsample.assistant import planner, tools
+from xsample.audio import reference
 from xsample.generation import composer, vocals
 
 RATE = 48000
@@ -83,9 +84,9 @@ def test_gate_and_level_sets_the_voice_against_the_band(tmp_path: Path) -> None:
     out = vocals.gate_and_level(tmp_path / "voice.wav", tmp_path / "band.wav",
                                 tmp_path / "out.wav", [(2.0, 6.0)], -1.0)  # fmt: skip
     got, _ = sf.read(out, dtype="float32", always_2d=True)
-    inside = got[3 * RATE : 6 * RATE, 0]
-    ratio = 20 * np.log10(np.sqrt(np.mean(inside**2)) / (0.1 / np.sqrt(2)))
-    assert ratio == pytest.approx(-1.0, abs=0.2)
+    # Set by loudness (K-weighted, where it sings), not by RMS: a 110 Hz band weighs less.
+    balance = reference.vocal_balance(out, tmp_path / "band.wav")
+    assert balance["lead_minus_band_while_singing_lu"]["median"] == pytest.approx(-1.0, abs=0.3)
     assert np.abs(got[: int(1.5 * RATE)]).max() == 0.0
 
 

@@ -1440,6 +1440,71 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/references": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List References */
+    get: operations["list_references_api_project_references_get"];
+    put?: never;
+    /**
+     * Add Reference
+     * @description Measure a reference recording against the current mix (a worker job).
+     */
+    post: operations["add_reference_api_project_references_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/references/{reference_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Reference
+     * @description The measurements, the comparison with the mix and the suggestions.
+     */
+    get: operations["get_reference_api_project_references__reference_id__get"];
+    put?: never;
+    post?: never;
+    /**
+     * Delete Reference
+     * @description Forget a comparison. The reference file itself is never touched.
+     */
+    delete: operations["delete_reference_api_project_references__reference_id__delete"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/references/{reference_id}/audio": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Reference Audio
+     * @description A stretch of the reference at the mix's integrated loudness, for A/B listening.
+     */
+    get: operations["reference_audio_api_project_references__reference_id__audio_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3384,6 +3449,28 @@ export interface components {
        * @default 3600
        */
       max_seconds: number;
+    };
+    /** ReferenceRequest */
+    ReferenceRequest: {
+      /** Path */
+      path: string;
+      /** Name */
+      name?: string | null;
+    };
+    /** ReferenceSummary */
+    ReferenceSummary: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Path */
+      path: string;
+      /** Measured At */
+      measured_at: string;
+      /** Integrated Lufs */
+      integrated_lufs: number | null;
+      /** Suggestions */
+      suggestions: number;
     };
     /**
      * ReleaseMetadata
@@ -7111,6 +7198,155 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ProjectView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  list_references_api_project_references_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ReferenceSummary"][];
+        };
+      };
+    };
+  };
+  add_reference_api_project_references_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ReferenceRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  get_reference_api_project_references__reference_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        reference_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  delete_reference_api_project_references__reference_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        reference_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  reference_audio_api_project_references__reference_id__audio_get: {
+    parameters: {
+      query?: {
+        start_s?: number;
+        seconds?: number;
+      };
+      header?: never;
+      path: {
+        reference_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "audio/wav": unknown;
         };
       };
       /** @description Validation Error */

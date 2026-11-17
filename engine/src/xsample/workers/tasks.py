@@ -338,6 +338,65 @@ def test_network(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     return {"connected": True}
 
 
+def compare_reference(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
+    """Measure a reference recording (read only) and the project's mix, lead and band, and
+    write the comparison sidecar (ADR-0031). The reference's audio is never stored."""
+    import json
+    import os
+    import tempfile
+    import time
+    from pathlib import Path
+
+    from xsample.audio import reference, render
+    from xsample.project import layout
+
+    root = Path(params["project_dir"])
+    folder = layout.resolve_inside(root, layout.REFERENCES)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp_root = layout.resolve_inside(root, layout.TMP)
+    tmp_root.mkdir(parents=True, exist_ok=True)
+    end = int(params["end"])
+    with tempfile.TemporaryDirectory(prefix="ref-", dir=tmp_root) as tmp:
+        work = Path(tmp)
+        ctx.progress(0.02, "Measuring the reference")
+        ref = reference.measure(Path(params["reference_path"]), work)
+        if ctx.cancelled():
+            raise TaskCancelledError()
+
+        def rendered(plan: dict[str, Any], name: str, a: float, b: float) -> Path:
+            path = work / f"{name}.wav"
+            render._write_mix(render.RenderPlan.from_dict(plan), 0, end, path, "WAV", "FLOAT",
+                              lambda f: ctx.progress(a + (b - a) * f, f"Rendering the {name}"),
+                              ctx.cancelled)  # fmt: skip
+            if ctx.cancelled():
+                raise TaskCancelledError()
+            return path
+
+        mix = reference.measure(rendered(params["mix_plan"], "mix", 0.3, 0.55), work)
+        balance = None
+        if params.get("lead_plan") and params.get("band_plan"):
+            lead = rendered(params["lead_plan"], "lead", 0.55, 0.75)
+            band = rendered(params["band_plan"], "band", 0.75, 0.95)
+            balance = reference.vocal_balance(lead, band)
+    comparison = reference.compare(mix, ref, balance, params.get("lead_tracks", []))
+    doc = {
+        "id": params["reference_id"],
+        "name": params["name"],
+        "path": params["reference_path"],
+        "measured_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "measures_version": reference.MEASURES_VERSION,
+        "reference": ref,
+        "mix": mix,
+        "comparison": comparison,
+    }
+    out = folder / f"{params['reference_id']}.json"
+    part = out.with_suffix(".part")
+    part.write_text(json.dumps(doc, indent=1), "utf-8")
+    os.replace(part, out)
+    ctx.progress(1.0, "Compared")
+    return {"reference_id": params["reference_id"], "suggestions": len(comparison["suggestions"])}
+
+
 TaskFn = Callable[[TaskContext, dict[str, Any]], dict[str, Any]]
 
 TASKS: dict[str, TaskFn] = {
@@ -346,6 +405,7 @@ TASKS: dict[str, TaskFn] = {
     "smoke_inference": smoke_inference,
     "import_audio": import_audio,
     "export_audio": export_audio,
+    "compare_reference": compare_reference,
     "record_audio": record_audio,
     "list_audio_devices": list_audio_devices,
     "verify_project": verify_project,

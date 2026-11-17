@@ -6,6 +6,9 @@
     # 2. after comparing the takes (eval_asr.py on their folders + listening): accept one,
     #    write the chorus harmony from it, set the vocal chain, export every listening file
     uv run python tools/produce_vocal_test.py finish --out <folder> --lead <take id>
+    # Phase 4C (v4): solo lead, no harmony, drums lowered and compressed, other exports
+    uv run python tools/produce_vocal_test.py takes --variant v4 ...
+    uv run python tools/produce_vocal_test.py finish --variant v4 --out <folder> --lead <id>
 
 Everything goes through the same routes as the GUI (an engine is started on its own port);
 the project is an ordinary project in the projects folder. Nobody listens here: the files are
@@ -42,7 +45,22 @@ COMPOSITION = {
     "seed": 31,
     "form": "song",
 }
+V4_COMPOSITION = {
+    **COMPOSITION,
+    "description": "contemporary Christian worship ballad, piano, violin, bass and subtle "
+    "drums, peaceful, hopeful, intimate",
+    "seed": 41,
+}
 PROMPT = "contemporary worship, R&B influences, peaceful and intimate"
+# Phase 4C: in v3 the mix's highest peaks were drum hits on piano attacks (drums PLR 19.6 dB,
+# the highest of any track), which stopped the master at -16.3 LUFS. Subtle drums: -3 dB and a
+# gentle compressor on them only (docs/V030.md, Phase 4C).
+DRUMS = {"gain": 0.708,
+         "effects": {"eq": {"low_db": 0.0, "mid_db": 0.0, "high_db": 0.0},
+                     "compressor": {"enabled": True, "threshold_db": -30.0, "ratio": 2.0,
+                                    "makeup_db": 0.0},
+                     "delay": {"mix": 0.0, "time_ms": 350.0, "feedback": 0.35},
+                     "reverb": {"mix": 0.0, "size": 0.5}}}  # fmt: skip
 # The lead's chain (ADR-0027 effects): gentle, no time-based effect in the dry version.
 DRY = {"eq": {"low_db": -2.0, "mid_db": 0.0, "high_db": 1.0},
        "compressor": {"enabled": True, "threshold_db": -20.0, "ratio": 2.0, "makeup_db": 1.0},
@@ -95,7 +113,8 @@ def sing(run: Run, body: dict[str, Any]) -> dict[str, Any]:
 def takes(run: Run, args: argparse.Namespace, log: dict[str, Any]) -> None:
     project = run.call("POST", "/projects", json={"name": args.title, "sample_rate": 48000})
     log["project"] = project["path"]
-    job = run.call("POST", "/project/compositions", json={**COMPOSITION, "title": args.title})
+    composition = V4_COMPOSITION if args.variant == "v4" else COMPOSITION
+    job = run.call("POST", "/project/compositions", json={**composition, "title": args.title})
     done = run.wait_job(job["id"], "/generation/jobs/{}")
     if done["state"] != "succeeded":
         raise RuntimeError(done["error"])
@@ -131,7 +150,8 @@ def _export(run: Run, name: str, master: float | None = None, fmt: str = "wav") 
     done = run.wait_job(job["id"])
     if done["state"] != "succeeded":
         raise RuntimeError(done["error"])
-    return Path(view["path"]) / "exports" / f"{name}.{fmt}"
+    # The engine never overwrites an export: a second run writes "<name>-2", so use its name.
+    return Path(view["path"]) / "exports" / done["result"]["filename"]
 
 
 def _solo(run: Run, names: set[str]) -> None:
@@ -200,6 +220,54 @@ def finish(run: Run, args: argparse.Namespace, log: dict[str, Any]) -> None:
     )
 
 
+def finish_v4(run: Run, args: argparse.Namespace, log: dict[str, Any]) -> None:
+    """Solo lead (harmonies are not made: the method the owner heard as artificial has not
+    changed), drums made subtle, the lead ridden by the vocal job, mastered to -14 LUFS."""
+    run.call("POST", "/projects/open", json={"path": log["project"]})
+    root = Path(log["project"])
+    if not any(t["name"] == "Lead vocal" for t in run.call("GET", "/project")["tracks"]):
+        run.accept({"id": args.lead, "title": "Lead vocal"})
+    listening = args.out / "listening"
+    listening.mkdir(parents=True, exist_ok=True)
+    band = {"Piano", "Violin", "Bass", "Drums"}
+    lead = _track(run, "Lead vocal")
+    # The reference comparison's lead-level suggestion, applied as a track gain (undoable).
+    gain = round(10 ** (args.lead_gain_db / 20), 3)
+    run.call("PATCH", f"/project/tracks/{lead['id']}", json={"gain": gain})
+    log["lead_track_gain_db"] = args.lead_gain_db
+    drums = _track(run, "Drums")
+    run.call("PATCH", f"/project/tracks/{drums['id']}", json=DRUMS)
+    shutil.copyfile(root / "generated" / args.lead / "raw.wav",
+                    listening / "01 raw lead vocal (ACE-Step output).wav")  # fmt: skip
+    files: dict[str, Path] = {}
+    run.call("PATCH", f"/project/tracks/{lead['id']}", json={"effects": OFF})
+    _solo(run, {"Lead vocal"})
+    files["02 dry lead vocal (gate + phrase ride, no effects)"] = _export(run, "lead dry")
+    run.call("PATCH", f"/project/tracks/{lead['id']}", json={"effects": WET})
+    files["03 processed lead vocal (EQ, compressor 2-1, light reverb)"] = _export(
+        run, "lead processed"
+    )
+    _solo(run, band)
+    files["04 instrumental backing"] = _export(run, "instrumental")
+    _solo(run, band | {"Lead vocal"})
+    files["05 lead + backing (unmastered)"] = _export(run, "lead and backing")
+    files["06 final mix, mastered -14 LUFS"] = _export(run, "final mastered", master=-14.0)
+    files["07 final mix, mastered -14 LUFS (MP3 320)"] = _export(
+        run, "final mastered mp3", master=-14.0, fmt="mp3"
+    )
+    run.call("POST", "/project/save")
+    lyrics = run.call("GET", "/project")["lyrics"]
+    log["files"] = {}
+    for name, path in files.items():
+        dst = listening / f"{name}{path.suffix}"
+        shutil.copyfile(path, dst)
+        log["files"][dst.name] = mastering.analyze(dst)
+        print(dst.name, json.dumps(log["files"][dst.name]["loudness"]))
+    (listening / "08 lyrics.txt").write_text(
+        lyrics + 2 * chr(10) + json.dumps(songwriting.scripture_check(lyrics), indent=1), "utf-8"
+    )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("phase", choices=("takes", "finish"))
@@ -208,6 +276,8 @@ def main() -> None:
     ap.add_argument("--lyrics", type=Path)
     ap.add_argument("--seeds", default="401,402,403,404")
     ap.add_argument("--lead")
+    ap.add_argument("--variant", choices=("v3", "v4"), default="v3")
+    ap.add_argument("--lead-gain-db", type=float, default=0.0)
     ap.add_argument("--port", type=int, default=8772)
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -217,7 +287,10 @@ def main() -> None:
     run = Run(f"http://127.0.0.1:{args.port}", args.out)
     try:
         wait_ready(run)
-        (takes if args.phase == "takes" else finish)(run, args, log)
+        if args.phase == "takes":
+            takes(run, args, log)
+        else:
+            (finish_v4 if args.variant == "v4" else finish)(run, args, log)
     finally:
         log.setdefault("steps", []).extend(run.steps)
         log_path.write_text(json.dumps(log, indent=1, default=str), "utf-8")

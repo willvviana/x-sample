@@ -86,6 +86,18 @@ class ExportParams(_Params):
     describe: dict[str, Any] = Field(default_factory=dict)
 
 
+class ReferenceParams(_Params):
+    project_dir: str
+    reference_id: str = Field(pattern=r"^ref_[0-9a-f]{12}$")
+    reference_path: str = Field(min_length=1, max_length=1000)
+    name: str = Field(min_length=1, max_length=200)
+    mix_plan: dict[str, Any]
+    lead_plan: dict[str, Any] | None = None
+    band_plan: dict[str, Any] | None = None
+    end: int = Field(gt=0)
+    lead_tracks: list[dict[str, Any]] = Field(default_factory=list, max_length=16)
+
+
 class RecordParams(_Params):
     project_dir: str
     device_index: int = Field(ge=0)
@@ -425,6 +437,13 @@ KINDS: dict[str, JobKind] = {
         est_ram_bytes=lambda _: 300 * MiB,
         public=False,
         timeout_s=lambda _: 4 * 3600.0,
+    ),
+    "compare_reference": JobKind(
+        ReferenceParams,
+        lambda _: False,
+        est_ram_bytes=lambda _: 400 * MiB,
+        public=False,
+        timeout_s=lambda _: 1800.0,
     ),
     "record_audio": JobKind(
         RecordParams,

@@ -9,6 +9,7 @@ import { isActive } from "../jobs";
 import { usePolling } from "../usePolling";
 import { AnalysisPanel, type BeatGrid } from "./AnalysisPanel";
 import { ImportPanel } from "./ImportPanel";
+import { ReferencePanel } from "./ReferencePanel";
 import { Recorder } from "./Recorder";
 import { SamplesPanel } from "./SamplesPanel";
 import { AssistantPanel } from "./AssistantPanel";
@@ -968,6 +969,15 @@ export function Workspace({
         />
 
         <CompositionPanel client={client} project={project} onError={report} />
+
+        <ReferencePanel
+          key={`ref-${project.id}`}
+          client={client}
+          project={project}
+          jobs={jobs}
+          onChanged={projectPoll.refresh}
+          onError={report}
+        />
 
         <ModelAssistant
           client={client}

@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -60,8 +61,9 @@ def encode_mp3(src: Path, dst: Path, kbps: int) -> None:
           "-f", "mp3", str(dst)])  # fmt: skip
 
 
-def loudness(path: Path) -> dict[str, float | None]:
-    """EBU R 128 loudness and true peak of any file FFmpeg can decode."""
+def ebur128(path: Path) -> dict[str, Any]:
+    """EBU R 128 summary plus the 100 ms series of momentary (400 ms) and short-term (3 s)
+    loudness, from FFmpeg's `ebur128` filter. The file is only read."""
     log = _run(["-i", str(path), "-filter_complex", "ebur128=peak=true:framelog=info",
                 "-f", "null", "-"])  # fmt: skip
     summary = log[log.rfind("Summary:") :] if "Summary:" in log else ""
@@ -73,14 +75,45 @@ def loudness(path: Path) -> dict[str, float | None]:
         return float(m.group(1))
 
     frames = log[: log.rfind("Summary:")] if summary else log
-    short = [float(v) for v in re.findall(r"\bS:\s*(-?\d+(?:\.\d+)?)", frames)]
-    moment = [float(v) for v in re.findall(r"\bM:\s*(-?\d+(?:\.\d+)?)", frames)]
-    short = [v for v in short if v > -100]
-    moment = [v for v in moment if v > -100]
+    times: list[float] = []
+    moment: list[float] = []
+    short: list[float] = []
+    for m in re.finditer(
+        r"\bt:\s*(-?\d+(?:\.\d+)?)\s.*?\bM:\s*(-?\d+(?:\.\d+)?|-inf|nan)"
+        r"\s+S:\s*(-?\d+(?:\.\d+)?|-inf|nan)",
+        frames,
+    ):
+        times.append(float(m.group(1)))
+        moment.append(_finite(m.group(2)))
+        short.append(_finite(m.group(3)))
     return {
         "integrated_lufs": field(r"I:\s+(-?[\d.]+|-inf|nan) LUFS"),
         "loudness_range_lu": field(r"LRA:\s+(-?[\d.]+|-inf|nan) LU"),
         "true_peak_dbtp": field(r"Peak:\s+(-?[\d.]+|-inf|nan) dBFS"),
+        "times_s": times,
+        "momentary_lufs": moment,
+        "short_term_lufs": short,
+    }
+
+
+def _finite(text: str) -> float:
+    """FFmpeg prints -inf / nan / -120.7 for silence; all of it is 'below -100'."""
+    try:
+        value = float(text)
+    except ValueError:
+        return -150.0
+    return value if math.isfinite(value) and value > -100 else -150.0
+
+
+def loudness(path: Path) -> dict[str, float | None]:
+    """EBU R 128 loudness and true peak of any file FFmpeg can decode."""
+    full = ebur128(path)
+    short = [v for v in full["short_term_lufs"] if v > -100]
+    moment = [v for v in full["momentary_lufs"] if v > -100]
+    return {
+        "integrated_lufs": full["integrated_lufs"],
+        "loudness_range_lu": full["loudness_range_lu"],
+        "true_peak_dbtp": full["true_peak_dbtp"],
         "short_term_max_lufs": max(short) if short else None,
         "short_term_min_lufs": min(short) if short else None,
         "momentary_max_lufs": max(moment) if moment else None,
@@ -217,16 +250,18 @@ def analyze(path: Path, boundaries_s: tuple[float, ...] = ()) -> dict[str, Any]:
     """Everything measured about one audio file. Lossy files are decoded by FFmpeg first."""
     loud = loudness(path)
     decoded = path
-    temporary: Path | None = None
+    scratch: tempfile.TemporaryDirectory[str] | None = None
     if path.suffix.lower() not in (".wav", ".flac"):
-        temporary = path.with_name(path.name + ".decoded.wav")
-        _run(["-y", "-i", str(path), "-c:a", "pcm_f32le", str(temporary)])
+        # Decoded outside the source's folder: references are read-only and may not be ours.
+        scratch = tempfile.TemporaryDirectory(prefix="xsample-measure-")
+        temporary = Path(scratch.name) / "decoded.wav"
+        _run(["-y", "-i", str(path), "-map", "0:a:0", "-c:a", "pcm_f32le", str(temporary)])
         decoded = temporary
     try:
         report = _signal(decoded, boundaries_s)
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        if scratch is not None:
+            scratch.cleanup()
     report["file"] = path.name
     report["bytes"] = path.stat().st_size
     report["loudness"] = loud

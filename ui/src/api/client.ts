@@ -39,6 +39,39 @@ export type AssistantAsk = components["schemas"]["AskOut"];
 export type AssistantAskRequest = components["schemas"]["AskRequest"];
 export type AssistantModelPlan = components["schemas"]["ModelPlan"];
 export type AssistantRun = components["schemas"]["RunStatus"];
+export type ReferenceSummary = components["schemas"]["ReferenceSummary"];
+
+/** The comparison sidecar (engine `audio/reference.py`, ADR-0031); measured, not judged. */
+export interface ReferenceComparison {
+  id: string;
+  name: string;
+  path: string;
+  measured_at: string;
+  comparison: {
+    rows: {
+      label: string;
+      unit: string;
+      mix: number | null;
+      reference: number | null;
+      difference: number | null;
+    }[];
+    suggestions: {
+      id: string;
+      kind: "export_master" | "track_gain" | "advice";
+      text: string;
+      track_id?: string;
+      gain?: number;
+      master_lufs?: number;
+    }[];
+    vocal_balance: {
+      available: boolean;
+      reason?: string;
+      lead_minus_band_while_singing_lu?: { median: number | null };
+    };
+    playback_gain_db: number | null;
+    needs_listening: string[];
+  };
+}
 export type CompositionInfo = components["schemas"]["CompositionInfo"];
 export type RevisionRequest = components["schemas"]["RevisionRequest"];
 export type VocalRequest = components["schemas"]["VocalRequest"];
@@ -452,6 +485,25 @@ export class EngineClient {
     master_lufs?: number;
   }): Promise<Job> {
     return this.post("/api/project/exports", body);
+  }
+  // --- reference comparison (ADR-0031): the reference is only read, by its path ---
+  addReference(path: string): Promise<Job> {
+    return this.post("/api/project/references", { path });
+  }
+  listReferences(): Promise<ReferenceSummary[]> {
+    return this.request("/api/project/references");
+  }
+  getReference(id: string): Promise<ReferenceComparison> {
+    return this.request(`/api/project/references/${encodeURIComponent(id)}`);
+  }
+  deleteReference(id: string): Promise<void> {
+    return this.del(`/api/project/references/${encodeURIComponent(id)}`);
+  }
+  async referenceAudio(id: string, startS: number, seconds: number): Promise<ArrayBuffer> {
+    const q = new URLSearchParams({ start_s: String(startS), seconds: String(seconds) });
+    return (
+      await this.raw(`/api/project/references/${encodeURIComponent(id)}/audio?${q.toString()}`)
+    ).arrayBuffer();
   }
   /** Write the release sheet (metadata and provenance) next to an export. Local only. */
   writeReleaseSheet(

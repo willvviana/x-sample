@@ -338,10 +338,13 @@ def _run(
         ranges = vocals.sung_ranges(placed)
         lead = params.get("vocal_kind") != "backing"
         edges: list[dict[str, Any]] = []
+        riding: list[dict[str, Any]] = []
         if engine != "harmonizer":  # the harmonizer has gated and levelled its part already
             resampled = vocals.gate_and_level(
-                resampled, source, work / "gated.wav", ranges, -4.0 if lead else -12.0, edges
-            )
+                resampled, source, work / "gated.wav", ranges,
+                vocals.LEAD_LEVEL_LU if lead else vocals.BACKING_LEVEL_LU, edges, riding,
+                [p.start_s for p in placed],
+            )  # fmt: skip
         meta["composition"] = {
             "composition_id": comp["composition_id"],
             "sections": [
@@ -350,6 +353,7 @@ def _run(
             ],
             "sung_ranges": ranges,
             "gate_edges": edges,
+            "level_ride": riding,
             "bpm": params.get("bpm"),
             "key": params.get("keyscale"),
         }

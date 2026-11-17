@@ -136,6 +136,10 @@ docs/                       roadmap, plan, decisions, models, evaluation, migrat
 - **Evaluation datasets** live in `%LOCALAPPDATA%\X-Sample\eval-datasets` with manifests and
   licenses, never in Git. Fetch only small subsets, and only with approval. Report synthetic
   and real-audio accuracy separately.
+- **References** (ADR-0031) are only read: named by a local path, measured in a worker, decoded in
+  a scratch folder, never copied into a project, mixed into a song, uploaded or used for training.
+  Comparisons are sidecars in `analysis/references/`; suggestions are ordinary undoable edits.
+  A reference's vocal level is reported unavailable without its vocal stem, never estimated.
 - **Recording** starts only from an explicit user action, and device listing opens no stream.
   WASAPI loopback entries must be the WASAPI host-API ones. Recordings never leave the machine
   (ADR-0010).

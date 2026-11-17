@@ -342,14 +342,94 @@ def _rms_inside(audio: np.ndarray, rate: int, ranges: list[tuple[float, float]])
     return float(np.sqrt(np.mean(joined.astype(np.float64) ** 2)))
 
 
+# The lead is levelled by loudness (EBU R 128 momentary, where it sings) against the band in
+# the same moments, phrase by phrase: an RMS match against the whole sung span left the v3 lead
+# 6.3 LU under the band while singing and 7.7-8.9 LU under it in the chorus, where the band
+# grows by about 7 LU and the voice did not follow (Phase 4C, docs/V030.md).
+# Lead to band while singing. A mixing convention (lead about level with the band), not a
+# measurement of the references: none of them comes with its vocal stem. Listening decides.
+LEAD_LEVEL_LU = -1.5
+BACKING_LEVEL_LU = -12.0
+RIDE_MAX_DB = 4.0  # a phrase is moved at most this far from the take's overall level
+RIDE_RAMP_S = 0.5  # gain changes inside a phrase (a section edge while singing) are this slow
+_SUNG_LU = 12.0  # momentary loudness within this of the voice's integrated loudness = singing
+
+
+def _phrase_segments(
+    times: list[float], active: list[bool], cuts: list[float], gap_s: float = 0.3
+) -> list[tuple[int, int]]:
+    """Index ranges of sung phrases, also cut at `cuts` (section edges)."""
+    step = (times[1] - times[0]) if len(times) > 1 else 0.1
+    runs: list[list[int]] = []
+    for i, on in enumerate(active):
+        if not on:
+            continue
+        crossed = bool(runs) and any(times[runs[-1][1]] < c <= times[i] for c in cuts)
+        if runs and not crossed and (i - runs[-1][1]) * step <= gap_s:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    return [(a, b) for a, b in runs if (b - a + 1) * step >= 0.4]
+
+
+def ride(voice: Path, band: Path, level_lu: float, cuts: list[float], frames: int, rate: int
+         ) -> tuple[np.ndarray, list[dict[str, Any]]]:  # fmt: skip
+    """A gain curve (linear, per frame) that puts each sung phrase of `voice` `level_lu` from
+    `band` in momentary loudness, within RIDE_MAX_DB of the take's overall gain. Gains change
+    in the rests between phrases, or over RIDE_RAMP_S at a section edge inside a phrase, never
+    within a phrase: a fader ride, not a compressor."""
+    from xsample.audio import mastering
+
+    a, b = mastering.ebur128(voice), mastering.ebur128(band)
+    n = min(len(a["momentary_lufs"]), len(b["momentary_lufs"]))
+    lead_m, band_m, times = a["momentary_lufs"][:n], b["momentary_lufs"][:n], a["times_s"][:n]
+    lead_i = a["integrated_lufs"]
+    if lead_i is None or n == 0:
+        raise LyricsError("The model sang (almost) nothing where the lyrics are")
+    active = [v > lead_i - _SUNG_LU for v in lead_m]
+    segments = _phrase_segments(times, active, cuts)
+    rows: list[dict[str, Any]] = []
+    for i, j in segments:
+        diffs = [lead_m[k] - band_m[k] for k in range(i, j + 1) if active[k]]
+        measured = float(np.median(diffs))
+        # FFmpeg stamps each 400 ms momentary value at the window's end.
+        rows.append({"start_s": round(max(0.0, times[i] - 0.4), 2), "end_s": round(times[j], 2),
+                     "lead_minus_band_lu": round(measured, 2),
+                     "seconds": round((j - i + 1) * 0.1, 1)})  # fmt: skip
+    if not rows:
+        overall = level_lu - (lead_i - (b["integrated_lufs"] or lead_i))
+        return np.full(frames, 10 ** (overall / 20), np.float32), rows
+    weights = np.array([r["seconds"] for r in rows])
+    wanted = np.array([level_lu - r["lead_minus_band_lu"] for r in rows])
+    overall = float(np.average(wanted, weights=weights))
+    applied = np.clip(wanted, overall - RIDE_MAX_DB, overall + RIDE_MAX_DB)
+    for r, g in zip(rows, applied, strict=True):
+        r["gain_db"] = round(float(g), 2)
+    # Piecewise-constant gain per phrase, joined by ramps across the rests between them.
+    knots_t: list[float] = []
+    knots_g: list[float] = []
+    for k, r in enumerate(rows):
+        start, end = r["start_s"], r["end_s"]
+        if k and start - rows[k - 1]["end_s"] < RIDE_RAMP_S:  # touching: ramp across the edge
+            edge = (start + rows[k - 1]["end_s"]) / 2
+            knots_t[-1] = edge - RIDE_RAMP_S / 2
+            start = edge + RIDE_RAMP_S / 2
+        knots_t += [start, max(start, end)]
+        knots_g += [float(applied[k])] * 2
+    t = np.arange(frames) / rate
+    curve_db = np.interp(t, knots_t, knots_g)
+    return (10 ** (curve_db / 20)).astype(np.float32), rows
+
+
 def gate_and_level(raw: Path, backing: Path, dst: Path, ranges: list[tuple[float, float]],
-                   level_db: float, edges_report: list[dict[str, Any]] | None = None
-                   ) -> Path:  # fmt: skip
-    """The vocal silenced outside `ranges`, at `level_db` against the backing's RMS inside
-    them, its peak never above `PEAK` (the composer's band peaks at -3 dBFS: the two together
-    must not clip). Whole-file reads: a song is minutes long."""
+                   level_lu: float, edges_report: list[dict[str, Any]] | None = None,
+                   ride_report: list[dict[str, Any]] | None = None,
+                   section_edges: list[float] | None = None) -> Path:  # fmt: skip
+    """The vocal silenced outside `ranges`, each phrase ridden to `level_lu` from the backing
+    in loudness (`ride`), its peak never above `PEAK` (the composer's band peaks at -3 dBFS:
+    the two together must not clip). Whole-file reads: a song is minutes long."""
     audio, rate = sf.read(raw, dtype="float32", always_2d=True)
-    back, back_rate = sf.read(backing, dtype="float32", always_2d=True)
+    back_rate = sf.info(str(backing)).samplerate
     if back_rate != rate:
         raise LyricsError("The backing and the vocal have different sample rates")
     edges, rows = phrase_ranges(audio.T, rate, ranges)
@@ -357,15 +437,24 @@ def gate_and_level(raw: Path, backing: Path, dst: Path, ranges: list[tuple[float
         edges_report.extend(rows)
     # The edges sit on the voice's rests now: short fades, no extra tail.
     gated = gate(audio.T, rate, edges, fade_s=0.08, tail_s=0.0)
-    voice = _rms_inside(gated, rate, ranges)
-    band = _rms_inside(back.T, rate, ranges)
-    if voice < 1e-5:
+    if _rms_inside(gated, rate, ranges) < 1e-5:
         raise LyricsError("The model sang (almost) nothing where the lyrics are")
-    gain = (band * 10 ** (level_db / 20)) / voice if band > 0 else 0.5 / float(np.abs(gated).max())
-    peak = float(np.abs(gated).max()) * gain
-    if peak > PEAK:
-        gain *= PEAK / peak
-    sf.write(dst, (gated * np.float32(gain)).T, rate, subtype="FLOAT")
+    unlevelled = dst.with_name(dst.stem + ".unlevelled.wav")
+    sf.write(unlevelled, gated.T, rate, subtype="FLOAT")
+    try:
+        cuts = sorted({edge for pair in ranges for edge in pair} | set(section_edges or ()))
+        curve, segments = ride(unlevelled, backing, level_lu, cuts, gated.shape[1], rate)
+    finally:
+        unlevelled.unlink(missing_ok=True)
+    out = gated * curve
+    peak = float(np.abs(out).max())
+    scale = PEAK / peak if peak > PEAK else 1.0
+    if ride_report is not None:
+        trim = 20 * float(np.log10(scale))
+        ride_report.extend(
+            {**s, "gain_db": round(s.get("gain_db", 0.0) + trim, 2)} for s in segments
+        )
+    sf.write(dst, (out * np.float32(scale)).T, rate, subtype="FLOAT")
     return dst
 
 

@@ -11,6 +11,7 @@ LOCK = ".xsample.lock"
 SOURCES = "sources"  # immutable originals, content-addressed
 PEAKS = "analysis/peaks"  # waveform peak pyramids
 ANALYSIS_RESULTS = "analysis/results"  # versioned analysis sidecars (ADR-0011)
+REFERENCES = "analysis/references"  # reference comparisons (ADR-0031); never the audio
 MEDIA = "cache/media"  # decoded working copies at the project sample rate
 TMP = "cache/tmp"
 INCOMING = "cache/incoming"  # uploads awaiting import

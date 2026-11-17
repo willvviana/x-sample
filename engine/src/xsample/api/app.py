@@ -23,6 +23,7 @@ from xsample.api.routes_analysis import build_analysis_router
 from xsample.api.routes_assistant import build_assistant_router
 from xsample.api.routes_generation import build_generation_router
 from xsample.api.routes_project import build_router
+from xsample.api.routes_reference import build_reference_router
 from xsample.api.routes_separation import build_separation_router
 from xsample.api.security import make_guard, make_token_dependency
 from xsample.audio.errors import AudioError
@@ -453,6 +454,7 @@ def create_app(settings: EngineSettings) -> FastAPI:
     api.include_router(build_separation_router(state))
     api.include_router(build_assistant_router(state))
     api.include_router(build_generation_router(state))
+    api.include_router(build_reference_router(state))
     app.include_router(api)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST"], include_in_schema=False)
