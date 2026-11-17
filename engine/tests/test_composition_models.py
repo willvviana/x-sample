@@ -442,3 +442,174 @@ def test_a_lead_vocal_is_sung_over_a_composition_on_its_own_track(
     client.post("/api/project/close", headers=AUTH)
     reopened = client.post("/api/projects/open", headers=AUTH, json={"path": str(root)}).json()
     assert [t["name"] for t in reopened["tracks"]] == ["Piano", "Bass", "Drums", "Lead vocal"]
+
+
+SONG = {"description": "a calm acoustic worship song", "title": "Arranged", "style": "ballad",
+        "bpm": 70, "key": "D major", "duration_s": 30, "seed": 51, "form": "song",
+        "instruments": ["piano", "violin"], "performance": "phrased"}  # fmt: skip
+
+
+def _placed(client: TestClient, take: dict[str, Any]) -> dict[str, Any]:
+    """Accept an arrangement and wait until no part on the timeline is the one it replaced
+    (the replacements are chained imports and the track count does not change; identical
+    audio is the same source, so an "as written" take may bring the first parts back)."""
+    view: dict[str, Any] = client.get("/api/project", headers=AUTH).json()
+    replaced = set(take["revision"]["replaces"].values())
+    _accepted(client, take["id"], len(view["tracks"]))
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        view = client.get("/api/project", headers=AUTH).json()
+        if not replaced & {c["source_id"] for c in view["clips"]}:
+            return view
+        time.sleep(0.3)
+    raise AssertionError("the arrangement's parts did not all reach the timeline")
+
+
+def _arrange(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
+    r = client.post("/api/project/compositions/arrange", headers=AUTH, json=body)
+    assert r.status_code == 202, r.text
+    job = finished(client, r.json()["id"])
+    assert job["state"] == "succeeded", job
+    take: dict[str, Any] = job["take"]
+    return take
+
+
+def test_a_piece_is_arranged_around_the_singer_and_back_without_losing_the_score(
+    studio: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0034: arrange (vocal, instrumental), accept part by part, keep settings, save,
+    reopen, export; an older score; a missing renderer; a wrong section."""
+    client, root = studio
+    r = client.post("/api/project/compositions", headers=AUTH, json=SONG)
+    composed = finished(client, r.json()["id"])
+    assert composed["state"] == "succeeded", composed
+    view = _accepted(client, composed["take"]["id"], 2)
+    first_sources = {c["source_id"] for c in view["clips"]}
+    part = view["clips"][0]["source_id"]
+    # An older project: its score does not record the performance or the renderers.
+    score_file = root / "generated" / composed["take"]["id"] / "score.json"
+    old = json.loads(score_file.read_text("utf-8"))
+    for key in ("performance", "renderers"):
+        old.pop(key, None)
+    score_file.write_text(json.dumps(old), "utf-8")
+
+    bad = client.post("/api/project/compositions/arrange", headers=AUTH,
+                      json={"source_id": part, "reduce_melody_sections": ["Bridge"]})  # fmt: skip
+    assert bad.status_code in (400, 422) and "no section called Bridge" in bad.text
+
+    take = _arrange(client, {"source_id": part, "mode": "vocal", "piano_under_voice": 1.0})
+    assert (
+        take["revision"]["action"] == "arrange" and take["arrangement"]["phrase_source"] == "plan"
+    )
+    assert set(take["revision"]["replaces"]) == {"piano", "violin"}
+    assert [p["slug"] for p in take["parts"]] == ["piano", "violin"]
+    assert all(p["measurements"]["clipped_samples"] == 0 for p in take["parts"])
+    assert any("sung sections of the plan" in n for n in take["notes"])
+    folder = root / "generated" / take["id"]
+    stored = json.loads((folder / "score.json").read_text("utf-8"))
+    assert stored["arrangement"]["mode"] == "vocal" and stored["performance"] == "phrased"
+    assert (folder / "phrase_map.json").is_file() and not (folder / "work").exists()
+    view = _placed(client, take)
+    assert [t["name"] for t in view["tracks"]] == ["Piano", "Violin"]
+    now = {c["source_id"] for c in view["clips"]}
+    assert not now & first_sources and len(now) == 2
+    assert first_sources <= {s["id"] for s in view["sources"]}  # kept for undo
+
+    # Settings not given keep the arrangement on the timeline's.
+    part = view["clips"][0]["source_id"]
+    second = _arrange(client, {"source_id": part, "violin_under_voice": "silent"})
+    settings = second["arrangement"]["settings"]
+    assert settings["piano_under_voice"] == 1.0 and settings["violin_under_voice"] == "silent"
+
+    # Back to the instrumental version: the same notes as the piece as written.
+    plain = _arrange(client, {"source_id": part, "mode": "instrumental"})
+    view = _placed(client, plain)
+    as_written = json.loads((root / "generated" / plain["id"] / "score.json").read_text("utf-8"))
+    for a, b in zip(as_written["parts"], old["parts"], strict=True):
+        assert a["score"] == b["score"]
+    length = max(c["timeline_start"] + c["duration"] for c in view["clips"])
+    client.post("/api/project/save", headers=AUTH)
+    before = _export(client, root, length, "arranged")
+    assert client.post("/api/project/close", headers=AUTH).status_code == 204
+    r = client.post("/api/projects/open", headers=AUTH, json={"path": str(root)})
+    assert r.status_code == 200, r.text
+    after = _export(client, root, length, "reopened")
+    assert before.shape == after.shape and np.abs(before - after).max() == 0.0, (
+        before.shape,
+        after.shape,
+        float(np.abs(before[: len(after)] - after[: len(before)]).max()),
+    )
+
+    # A renderer that is not installed is refused before anything runs.
+    from xsample.generation import instruments
+
+    monkeypatch.setattr(instruments, "problem", lambda *_a: "Salamander is not installed")
+    r = client.post("/api/project/compositions/arrange", headers=AUTH,
+                    json={"source_id": part, "renderers": {"piano": "salamander"}})  # fmt: skip
+    assert r.status_code == 409 and "not installed" in r.text
+
+
+def test_the_arrangement_follows_a_sung_lead_and_measures_the_change(
+    studio: tuple[TestClient, Path],
+) -> None:
+    """The job itself with a synthetic lead (no ACE-Step needed): phrases come from the audio,
+    the piano leaves the voice's register and the indicators are written."""
+    from xsample.generation import arrange_job
+
+    client, root = studio
+    r = client.post("/api/project/compositions", headers=AUTH, json=SONG)
+    composed = finished(client, r.json()["id"])
+    take_id = composed["take"]["id"]
+    sections = {s["name"]: s for s in composed["take"]["composition"]["sections"]}
+    main = sections["Main theme"]
+    t = np.arange(int(composed["take"]["measurements"]["duration_s"] * RATE)) / RATE
+    lead = np.zeros_like(t)
+    phrases = ((main["start_s"] + 0.3, main["start_s"] + 3.0, (62, 64, 66, 64)),
+               (main["start_s"] + 5.0, main["end_s"] - 0.2, (66, 64, 62, 64, 66)))  # fmt: skip
+    for a, b, pitches in phrases:
+        step = (b - a) / len(pitches)
+        for k, midi in enumerate(pitches):
+            on = (t >= a + k * step) & (t < a + (k + 1) * step)
+            f = 440 * 2 ** ((midi - 69) / 12)
+            lead[on] = 0.2 * sum(np.sin(2 * np.pi * f * n * t[on]) / n for n in range(1, 13))
+    lead_file = root / "lead.wav"
+    sf.write(lead_file, np.stack([lead, lead], axis=1).astype(np.float32), RATE)
+    params = {
+        "project_dir": str(root), "data_dir": str(DATA), "run_id": "a" * 32,
+        "sample_rate": RATE,
+        "arrangement": {
+            "mode": "vocal", "piano_under_voice": 0.5, "violin_under_voice": "sustain",
+            "violin_answers": True, "reduce_melody_sections": [], "vocal_front": 0.5,
+            "renderers": {}, "performance": "phrased",
+            "base_score": f"generated/{take_id}/score.json", "composition_id": take_id,
+            "replaces": {}, "place_at": 0, "common_trim_db": 0.0,
+            "lead_media": str(lead_file), "lead_offset_s": 0.0,
+            "lyrics": "[Main theme]\nIn green and quiet places",
+        },
+    }  # fmt: skip
+    out = arrange_job.run_arrangement(params, lambda *_: None, lambda: False)["take"]
+    arr = out["arrangement"]
+    assert arr["phrase_source"] == "audio" and arr["phrases"] == 2
+    assert arr["report"]["rests_considered"][0]["beats"] > 1.5
+    after, before = arr["indicators"]["notes_after"], arr["indicators"]["notes_before"]
+    assert after["piano"]["share_in_vocal_register"] < before["piano"]["share_in_vocal_register"]
+    masking = arr["indicators"]["masking_after"]["presence_1500_4500_hz"]
+    assert masking["frames"] > 0
+    assert arr["mix"]["piano"]["presence_db"] < 0  # the presence dip was applied
+    assert out["measurements"]["clipped_samples"] == 0
+
+
+def test_a_song_can_be_written_with_room_for_the_singer_from_the_start(
+    studio: tuple[TestClient, Path],
+) -> None:
+    client, root = studio
+    r = client.post("/api/project/compositions", headers=AUTH,
+                    json={**SONG, "form": "auto", "focus": "vocal"})  # fmt: skip
+    assert r.status_code in (400, 422) and "song form" in r.text
+    r = client.post("/api/project/compositions", headers=AUTH,
+                    json={**SONG, "performance": "composer", "focus": "vocal"})  # fmt: skip
+    job = finished(client, r.json()["id"])
+    assert job["state"] == "succeeded", job
+    score = json.loads((root / "generated" / job["take"]["id"] / "score.json").read_text("utf-8"))
+    assert score["performance"] == "phrased" and score["arrangement"]["mode"] == "vocal"
+    assert any("Vocal focus" in d for d in score["decisions"])

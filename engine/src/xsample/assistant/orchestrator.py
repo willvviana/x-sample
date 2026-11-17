@@ -123,15 +123,17 @@ def check_take(take: dict[str, Any], piece_s: float | None) -> str | None:
     parts = take.get("parts") or []
     if not parts:
         return "the take has no part"
-    m = parts[0].get("measurements") or {}
-    if not m.get("peak") or (m.get("peak_dbfs") or -120) < -50:
-        return "the new part is silent"
-    if (m.get("clipped_samples") or 0) > 0:
-        return f"the new part has {m['clipped_samples']} clipped samples"
-    if (m.get("silent_fraction") or 0) > 0.9:
-        return "the new part is silent for most of the piece"
-    if piece_s and abs(float(m.get("duration_s") or 0) - piece_s) > 0.5:
-        return f"the new part lasts {m.get('duration_s')} s, the piece {piece_s:.1f} s"
+    for part in parts:  # an arrangement has every part; a revision one
+        m = part.get("measurements") or {}
+        what = f"the new {str(part.get('name') or 'part').lower()}"
+        if not m.get("peak") or (m.get("peak_dbfs") or -120) < -50:
+            return f"{what} is silent"
+        if (m.get("clipped_samples") or 0) > 0:
+            return f"{what} has {m['clipped_samples']} clipped samples"
+        if (m.get("silent_fraction") or 0) > 0.9:
+            return f"{what} is silent for most of the piece"
+        if piece_s and abs(float(m.get("duration_s") or 0) - piece_s) > 0.5:
+            return f"{what} lasts {m.get('duration_s')} s, the piece {piece_s:.1f} s"
     return None
 
 
@@ -154,7 +156,7 @@ def check_vocal_take(take: dict[str, Any]) -> str | None:
 
 
 def _generate(engine: Engine, run: Run, index: int, step: planner.PlannedStep) -> None:
-    from xsample.api.routes_generation import RevisionRequest, VocalRequest
+    from xsample.api.routes_generation import ArrangementRequest, RevisionRequest, VocalRequest
 
     assert step.request is not None
     if step.kind == "sing":
@@ -163,6 +165,9 @@ def _generate(engine: Engine, run: Run, index: int, step: planner.PlannedStep) -
         body = VocalRequest.model_validate({**step.request, "lyrics": lyrics or " "})
         job = engine.actions["sing"](body)
         run.set(index, job_id=job.id, detail="singing (about 1-2 minutes on the GPU)")
+    elif step.kind == "arrange":
+        job = engine.actions["arrange"](ArrangementRequest.model_validate(step.request))
+        run.set(index, job_id=job.id, detail="arranging and rendering every part")
     else:
         job = engine.actions["revise"](RevisionRequest.model_validate(step.request))
         run.set(index, job_id=job.id, detail="writing and rendering")
@@ -269,7 +274,7 @@ def execute(engine: Engine, run: Run) -> None:
                 _edits(engine, run, group)
                 continue
             run.set(index, state="running")
-            if step.kind in ("revise", "sing"):
+            if step.kind in ("revise", "sing", "arrange"):
                 _generate(engine, run, index, step)
             elif step.kind == "export":
                 from xsample.api import schemas

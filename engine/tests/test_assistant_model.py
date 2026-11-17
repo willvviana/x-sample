@@ -224,3 +224,32 @@ def test_write_a_chorus_sing_it_add_harmonies_lower_the_vocal_and_export(
     harmonies = [s for s in run["steps"] if s["kind"] == "sing"][1]
     assert harmonies["take_id"] and "listen to and accept" in harmonies["detail"]
     assert view["exports"], "the preview was exported"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Make the piano softer while I sing.", "piano_under_voice"),
+        ("Let the violin answer the singer between phrases.", "violin_answers"),
+        ("Keep the singer in front.", "vocal_front"),
+        ("Reduce the instrumental melody during the chorus.", "reduce_melody_sections"),
+    ],
+)
+def test_singer_and_instrument_requests_arrange_the_piece(
+    piece: tuple[TestClient, Path], text: str, expected: str
+) -> None:
+    """ADR-0034: the owner's four example requests become one arrange step (a take), never a
+    whole-track gain change."""
+    client, _ = piece
+    answer = ask(client, text)
+    steps = answer["plan"]["steps"]
+    assert [s["kind"] for s in steps] == ["arrange"], answer["plan"]
+    assert steps[0]["request"]["mode"] == "vocal" and expected in steps[0]["request"]
+    if expected == "reduce_melody_sections":
+        comps = client.get("/api/project/compositions", headers=AUTH).json()
+        peak = [x["name"] for x in comps[0]["sections"] if x["role"] == "peak"]
+        # The chorus is the climax; a piece without one uses its main theme (the prompt rule).
+        assert steps[0]["request"][expected] == (peak[:1] or ["Main theme"])
+    if expected == "violin_answers":
+        out = execute(client, answer)
+        assert "listen to and accept" in out["steps"][0]["detail"]

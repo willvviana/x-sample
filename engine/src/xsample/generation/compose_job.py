@@ -93,6 +93,10 @@ def run_composition(
     params: dict[str, Any], progress: Progress, cancelled: Callable[[], bool]
 ) -> dict[str, Any]:
     try:
+        if params.get("arrangement"):
+            from xsample.generation import arrange_job
+
+            return arrange_job.run_arrangement(params, progress, cancelled)
         if params.get("revision"):
             from xsample.generation import revise
 
@@ -328,7 +332,21 @@ def _run(
     spec = spec_from(params)
     progress(0.02, "Writing the score")
     score = composer.compose(spec)
-    if params.get("performance") == "phrased":
+    if params.get("focus") == "vocal":
+        # Room for a singer in the sung sections of the plan (ADR-0034), played by the
+        # performance layer (the composer's own playing does not read the re-voiced score).
+        from xsample.generation import arrange, performance, phrase_map
+
+        score["spec"] = {"tonic": spec.tonic, "mode": spec.mode}
+        planned = phrase_map.from_plan(score["sections"])
+        arrange.arrange(score, planned, arrange.Settings())
+        apply_performance(score, settings=performance.Settings(vocal_spans=tuple(planned.spans())))
+        score["arrangement"] = {"mode": "vocal", "phrase_source": "plan"}
+        score.setdefault("decisions", []).append(
+            "Vocal focus: in the sung sections the piano and the violin leave the singer's "
+            "register (a typical lead register until a vocal is sung)."
+        )
+    elif params.get("performance") == "phrased":
         apply_performance(score, sung=spec.form == "song")
     score["performance"] = params.get("performance") or "composer"
     score["renderers"] = dict(params.get("renderers") or {})

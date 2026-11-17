@@ -152,6 +152,8 @@ def perform(
     notes: list[Note] = []
     controls: list[Control] = []
     keyboard, legato = slug in KEYBOARD, slug in LEGATO
+    # Notes the arranger marked to swell into the next section (arrange.py): beat -> True.
+    swells = {round(float(b), 3) for b, _ in part.get("swells") or []}
     for phrase in phrases(part["score"], starts):
         span = max(1e-6, phrase.end - phrase.start)
         rows = sorted(phrase.notes, key=lambda r: (r[0], r[2]))
@@ -204,7 +206,8 @@ def perform(
                          round(max(12, min(120, vel))), channel)
                 )  # fmt: skip
                 if legato and s.vibrato:
-                    _expression(controls, t0, duration, vel, x, channel)
+                    swell = round(float(beat), 3) in swells
+                    _expression(controls, t0, duration, vel, x, channel, swell)
         if keyboard and s.pedal:
             _pedal(controls, phrase, beats, shift, channel)
     notes.sort(key=lambda n: n.start)
@@ -213,14 +216,24 @@ def perform(
 
 
 def _expression(
-    controls: list[Control], t0: float, duration: float, vel: float, x: float, channel: int
+    controls: list[Control],
+    t0: float,
+    duration: float,
+    vel: float,
+    x: float,
+    channel: int,
+    swell: bool = False,
 ) -> None:
-    """CC11 swell inside the note (bounded by the phrase dynamic) and late vibrato (CC1)."""
+    """CC11 swell inside the note (bounded by the phrase dynamic) and late vibrato (CC1).
+    `swell`: a crescendo through the whole note (into the next section)."""
     level = 70 + 0.45 * vel
     steps = max(2, int(duration / 0.1))
     for i in range(steps + 1):
         y = i / steps
-        shape = (y / 0.35) if y < 0.35 else 1.0 - 0.25 * (y - 0.35) / 0.65
+        if swell:
+            shape = -1.4 + 2.4 * y  # from well under the note's level up to it
+        else:
+            shape = (y / 0.35) if y < 0.35 else 1.0 - 0.25 * (y - 0.35) / 0.65
         value = level * (0.82 + 0.18 * shape) * (0.92 + 0.08 * (1 - abs(2 * x - 1)))
         controls.append(Control(max(0.0, t0 + y * duration), 11, int(min(127, value)), channel))
     controls.append(Control(max(0.0, t0 - 0.004), 1, 0, channel))

@@ -109,6 +109,13 @@ ACTIONS_HELP: dict[str, str] = {
     "new lead vocal (track 'Lead vocal'; delivery soft, natural or powerful). part harmonies: "
     "a harmony a third above or below the lead, written from the lead itself, only in the "
     "named sections (track 'Harmony'; needs a lead vocal). voice female, male or any",
+    "arrange": "arrange the composition around the singer (mode vocal) or as written (mode "
+    "instrumental); the notes, key and harmony stay. piano: softer or much_softer under the "
+    "voice, as_written. violin: answer (short replies between sung phrases), sustain (soft "
+    "held notes under the voice), silent (rests while the voice sings), as_written. "
+    "singer_in_front: the instruments step back more while the voice sings. "
+    "reduce_melody_sections: sections where the instruments' own melody is reduced. Give only "
+    "what the user asked for; the rest keeps its current setting (a take)",
     "export": "export the whole mix as a file; master=true makes it -14 LUFS",
     "save": "save the project",
     "undo": "undo the last edit",
@@ -216,6 +223,21 @@ def schema(p: Project, ctx: Context) -> dict[str, Any]:
                 },
             },
             ["part", "voice"],
+        ),
+        _obj(
+            "arrange",
+            {
+                "mode": {"enum": ["vocal", "instrumental"]},
+                "piano": {"enum": ["softer", "much_softer", "as_written"]},
+                "violin": {"enum": ["answer", "sustain", "silent", "as_written"]},
+                "singer_in_front": {"type": "boolean"},
+                "reduce_melody_sections": {
+                    "type": "array",
+                    "items": {"enum": sections},
+                    "maxItems": 8,
+                },
+            },
+            ["mode"],
         ),
         _obj(
             "export",
@@ -330,6 +352,11 @@ Rules:
   never an instrument. "The vocal", "the voice", "the singer" = the track "Lead vocal".
   "Female"/"woman" = voice female, "male"/"man" = voice male. Only sing again what the user
   asks for: harmonies alone do not need a new lead when the track "Lead vocal" exists.
+- Instruments and the singer together ("softer while I sing", "answer the singer", "keep
+  the singer in front", "less melody in the chorus", "don't compete with the vocal"): one
+  arrange action with mode vocal and only the settings asked for. "Back to the instrumental
+  version" = arrange with mode instrumental. Never use change_gain for "while I sing": a
+  track's gain changes the whole piece.
 - To switch one effect off, set its amount to 0 with set_effects; effects_off only when the
   user asks for every effect of a track to be off.
 - "Remove the echo from the vocals": set reverb and delay to 0 on the vocal tracks, and mute
@@ -427,7 +454,7 @@ def build_prompt(p: Project, ctx: Context, request: str) -> str:
 class PlannedStep(BaseModel):
     action: str
     summary: str  # what the step will do, in words, with the resolved values
-    kind: Literal["edit", "revise", "sing", "export", "save", "history"]
+    kind: Literal["edit", "revise", "sing", "arrange", "export", "save", "history"]
     consequential: bool = False
     edit: tools.StepIn | None = None
     request: dict[str, Any] | None = None  # for revise and export: the request body
@@ -524,6 +551,55 @@ def _effects_patch(current: Effects, a: dict[str, Any]) -> Effects:
         fx["compressor"]["ratio"] = float(a["comp_ratio"])
         fx["compressor"]["enabled"] = True
     return Effects.model_validate(fx)
+
+
+PIANO_UNDER_VOICE = {"as_written": 0.0, "softer": 0.7, "much_softer": 1.0}
+SINGER_IN_FRONT = 0.85  # vocal_front when the user asks for the singer in front
+
+
+def _arrangement(ctx: Context, a: dict[str, Any]) -> list[PlannedStep]:
+    """One arrange step: only the settings the user asked for; the route keeps the rest."""
+    if not ctx.compositions:
+        raise _Refused("there is no Structured Composition to arrange")
+    comp = ctx.compositions[0]
+    mode = str(a.get("mode") or "vocal")
+    body: dict[str, Any] = {"source_id": comp.parts[0]["source_id"], "mode": mode}
+    said: list[str] = []
+    if mode == "vocal":
+        if a.get("piano") is not None:
+            body["piano_under_voice"] = PIANO_UNDER_VOICE[str(a["piano"])]
+            said.append(f"piano {str(a['piano']).replace('_', ' ')} under the voice")
+        violin = a.get("violin")
+        if violin == "answer":
+            body["violin_answers"] = True
+            body["violin_under_voice"] = "sustain"
+            said.append("violin answers between phrases where the singer leaves room")
+        elif violin in ("sustain", "silent", "as_written"):
+            body["violin_under_voice"] = violin
+            said.append(f"violin {str(violin).replace('_', ' ')} under the voice")
+        if a.get("singer_in_front"):
+            body["vocal_front"] = SINGER_IN_FRONT
+            said.append("the instruments step back further while the voice sings")
+        wanted = [str(x) for x in a.get("reduce_melody_sections") or []]
+        index = {str(s["name"]) for s in comp.sections}
+        words = [w for w in SONG_WORDS if re.search(rf"\b{w}\b", ctx.request.lower())]
+        if len(words) == 1 and wanted:
+            for roles in SONG_WORDS[words[0]]:
+                found = [str(s["name"]) for s in comp.sections if s.get("role") in roles]
+                if found:
+                    wanted = found[:1]
+                    break
+        missing = [x for x in wanted if x not in index]
+        if missing:
+            raise _Refused(f"the piece has no section called {', '.join(missing)}")
+        if wanted:
+            body["reduce_melody_sections"] = wanted
+            said.append(f"less instrumental melody in {', '.join(wanted)}")
+        text = "Arrange the piece around the singer" + (f" ({'; '.join(said)})" if said else "")
+    else:
+        text = "Arrange the piece as written (the instrumental version)"
+    return [PlannedStep(action="arrange", summary=text + " (a take to accept)", kind="arrange",
+                        request=body)]  # fmt: skip
 
 
 def _resolve_one(p: Project, ctx: Context, a: dict[str, Any]) -> list[PlannedStep]:
@@ -634,6 +710,8 @@ def _resolve_one(p: Project, ctx: Context, a: dict[str, Any]) -> list[PlannedSte
                 ),
             )
         ]
+    if kind == "arrange":
+        return _arrangement(ctx, a)
     if kind == "sing":
         if not ctx.compositions:
             raise _Refused("there is no Structured Composition to sing over")

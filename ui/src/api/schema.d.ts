@@ -1277,6 +1277,27 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/compositions/arrange": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Arrange
+     * @description A vocal-first or instrumental arrangement of the whole piece, as a take; accepting it
+     *     replaces each instrument part (the previous versions stay for undo).
+     */
+    post: operations["arrange_api_project_compositions_arrange_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/compositions/vocals": {
     parameters: {
       query?: never;
@@ -1622,6 +1643,42 @@ export interface components {
       source: number;
       /** Timeline */
       timeline: number;
+    };
+    /**
+     * ArrangementRequest
+     * @description A new arrangement of a composition in the project (ADR-0034); `source_id` is any part.
+     *
+     *     mode "vocal": the piano and the violin are re-voiced around the lead vocal on the timeline
+     *     (or around the sung sections of the plan when there is none yet) and step back in the mix
+     *     while the singer sings; mode "instrumental": the score as written. Both share the stored
+     *     score: changing the mode never loses it.
+     *
+     *     A setting left out keeps the value of the arrangement on the timeline (or the default), so
+     *     "let the violin answer" after "make the piano softer" keeps the softer piano.
+     */
+    ArrangementRequest: {
+      /** Source Id */
+      source_id: string;
+      /**
+       * Mode
+       * @default vocal
+       * @enum {string}
+       */
+      mode: "vocal" | "instrumental";
+      /** Piano Under Voice */
+      piano_under_voice?: number | null;
+      /** Violin Under Voice */
+      violin_under_voice?: ("sustain" | "silent" | "as_written") | null;
+      /** Violin Answers */
+      violin_answers?: boolean | null;
+      /** Reduce Melody Sections */
+      reduce_melody_sections?: string[] | null;
+      /** Vocal Front */
+      vocal_front?: number | null;
+      /** Renderers */
+      renderers?: {
+        [key: string]: "soundfont" | "salamander";
+      } | null;
     };
     /** AskOut */
     AskOut: {
@@ -2127,6 +2184,12 @@ export interface components {
        * @enum {string}
        */
       performance: "composer" | "phrased";
+      /**
+       * Focus
+       * @default instrumental
+       * @enum {string}
+       */
+      focus: "instrumental" | "vocal";
       /** Renderers */
       renderers?: {
         [key: string]: "soundfont" | "salamander";
@@ -3198,7 +3261,7 @@ export interface components {
        * Kind
        * @enum {string}
        */
-      kind: "edit" | "revise" | "sing" | "export" | "save" | "history";
+      kind: "edit" | "revise" | "sing" | "arrange" | "export" | "save" | "history";
       /**
        * Consequential
        * @default false
@@ -6922,6 +6985,39 @@ export interface operations {
     requestBody: {
       content: {
         "application/json": components["schemas"]["RevisionRequest"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["GenerationJob"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  arrange_api_project_compositions_arrange_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ArrangementRequest"];
       };
     };
     responses: {

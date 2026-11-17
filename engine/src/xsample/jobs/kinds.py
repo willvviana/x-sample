@@ -214,6 +214,29 @@ class RevisionParams(_Params):
     place_at: int = Field(0, ge=0)
 
 
+class ArrangementParams(_Params):
+    """A vocal-first or instrumental arrangement of a stored composition (ADR-0034)."""
+
+    mode: Literal["vocal", "instrumental"] = "vocal"
+    piano_under_voice: float = Field(0.5, ge=0.0, le=1.0)
+    violin_under_voice: Literal["sustain", "silent", "as_written"] = "sustain"
+    violin_answers: bool = True
+    reduce_melody_sections: list[str] = Field(default_factory=list, max_length=16)
+    vocal_front: float = Field(0.5, ge=0.0, le=1.0)
+    renderers: dict[Literal["piano"], Literal["soundfont", "salamander"]] = Field(
+        default_factory=dict
+    )
+    performance: Literal["composer", "phrased"] | None = None
+    base_score: str = Field(min_length=1, max_length=300)
+    composition_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    replaces: dict[str, str] = Field(default_factory=dict, max_length=16)
+    place_at: int = Field(0, ge=0)
+    common_trim_db: float = Field(0.0, ge=-60.0, le=0.0)
+    lead_media: str | None = Field(None, max_length=600)
+    lead_offset_s: float = Field(0.0, ge=0.0, le=600.0)
+    lyrics: str = Field("", max_length=8000)
+
+
 class ComposeParams(_Params):
     """One structured composition (ADR-0026): the score is written and rendered in the worker."""
 
@@ -224,6 +247,8 @@ class ComposeParams(_Params):
     engine: Literal["composer"] = "composer"
     # Set for a change to one instrument of an existing composition.
     revision: RevisionParams | None = None
+    # Set for a new arrangement of an existing composition.
+    arrangement: ArrangementParams | None = None
     backend: Literal["cpu"] = "cpu"
     title: str = Field(min_length=1, max_length=120)
     prompt: str = Field("", max_length=2000)
@@ -236,6 +261,8 @@ class ComposeParams(_Params):
     seed: int = Field(ge=0, le=2**31 - 1)
     form: Literal["auto", "song"] = "auto"
     performance: Literal["composer", "phrased"] = "composer"
+    # "vocal": arranged around the sung sections of the plan from the start (ADR-0034).
+    focus: Literal["instrumental", "vocal"] = "instrumental"
     # Per instrument: the renderer to use when installed (generation/instruments.py).
     renderers: dict[Literal["piano"], Literal["soundfont", "salamander"]] = Field(
         default_factory=dict

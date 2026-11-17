@@ -146,6 +146,12 @@ docs/                       roadmap, plan, decisions, models, evaluation, migrat
   archives, verified against the pins in `generation/instruments.py`, never required; a missing
   one is refused or falls back to the SoundFont with a note. Publishing with Salamander needs
   the CC-BY 3.0 credit to Alexander Holm.
+- **Vocal-first arrangement** (ADR-0034): arrangements are takes made from the stored score.
+  The written score (`part["written"]`) is never lost, and mode "instrumental" is the score as
+  written. Phrase maps measured from audio are estimates: never claim word or syllable timing
+  and never set `verified`. Mix dips are fixed and phrase-following, never compression.
+  Indicators (`vocal_mix.masking`, `collisions`) locate competition; they are not a quality
+  score. The owner's listening decides.
 - **Recording** starts only from an explicit user action, and device listing opens no stream.
   WASAPI loopback entries must be the WASAPI host-API ones. Recordings never leave the machine
   (ADR-0010).

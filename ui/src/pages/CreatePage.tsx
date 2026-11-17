@@ -47,6 +47,8 @@ interface Brief {
   phrased: boolean;
   /** Piano rendered by the optional Salamander Grand Piano (ADR-0033) when installed. */
   sampledPiano: boolean;
+  /** Song form arranged to leave room for a singer from the start (ADR-0034). */
+  vocalFocus: boolean;
 }
 
 const EMPTY: Brief = {
@@ -69,6 +71,7 @@ const EMPTY: Brief = {
   songForm: false,
   phrased: false,
   sampledPiano: false,
+  vocalFocus: false,
 };
 const BRIEF_KEY = "xsample.create.brief";
 /** `composer` is the instrument's name in Structured Composition; without one only ACE-Step. */
@@ -282,6 +285,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             instruments: ids.length > 0 ? ids : null,
             form: brief.songForm ? "song" : "auto",
             performance: brief.phrased ? "phrased" : "composer",
+            focus: brief.songForm && brief.vocalFocus ? "vocal" : "instrumental",
             renderers:
               brief.sampledPiano && salamander?.available === true ? { piano: "salamander" } : {},
           });
@@ -392,6 +396,20 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                 data-testid="create-song-form"
               />
               Song form: introduction, verse, chorus and ending (to sing over later)
+            </label>
+          )}
+          {composer && brief.songForm && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={brief.vocalFocus}
+                onChange={(e) => {
+                  set("vocalFocus", e.target.checked);
+                }}
+                data-testid="create-vocal-focus"
+              />
+              Vocal focus: in the verse and the chorus the piano and the violin leave room for the
+              singer (played by phrase; the instrumental arrangement stays available)
             </label>
           )}
           {composer && (

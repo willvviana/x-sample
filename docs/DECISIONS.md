@@ -415,9 +415,31 @@ Template:
 - Rejected: the freepats.zenvoid.org archives (plain HTTP, no checksum; the GitHub commit gives per-file integrity); building sfizz from source (the release ships `sfizz_render`); hosting VST3 plugins now (backlog); making the library a dependency of composition.
 - Consequences: a composition can use a 16-layer sampled piano at about 13× real time and 0.4 GiB of RAM in the renderer (FluidSynth: 140×, 63 MiB). `sfizz_render` writes 16-bit WAV. Publishing a piece with this piano requires crediting Alexander Holm (CC-BY 3.0). Whether it sounds better is the owner's listening decision (docs/V030.md Phase 5B).
 
+## ADR-0034 — Vocal-first arrangement: a phrase map, rule-based re-voicing and phrase-following mix dips
+- Status: Accepted (owner's Phase 5C brief, 2026-11-17); implemented; sound pending the owner's listening review.
+- Date: 2026-11-17
+- Context: The owner approved the sampled piano and the phrased performance (Phase 5B), but with a singer the piano's right hand (MIDI 54–66) and the violin's held notes (62–69) sat inside the lead's register (about 59–67), and the instruments competed with the vocal. The project model has no automation lanes.
+- Decision:
+  1. `generation/phrase_map.py` describes a vocal performance once. Phrases, rests and sung notes come either from the lyric plan or from the take (loudness envelope plus YIN). Measured timing is always labelled an estimate, and no word timing is claimed.
+  2. `generation/arrange.py` re-voices the written score around the phrases by fixed rules. The bass and the chord onsets stay; notes leave the voice's register or are left out. The violin either holds out of the register or rests, answers in rests of at least 1.5 beats, and swells into a peak section. The written score is kept, and every arrangement starts from it.
+  3. `generation/vocal_mix.py` applies fixed, ramped dips (broadband and presence band) to the arranged stems while the singer sings. There is no compressor and no dynamic EQ.
+  4. An arrangement is a take that replaces every part on accept. Mode "instrumental" is the score as written. Settings left out are inherited. Arrangements are available from the Create page (vocal focus), the Composition panel and the assistant's `arrange` action.
+- Rejected:
+  - Dynamic EQ or sidechain compression: frame-level masking is not reliable enough here to drive gain, and the brief excluded excessive compression.
+  - Lowering whole tracks: this changes the instrumental too.
+  - Automation lanes in the project model: a larger change, left to the backlog.
+  - Treating ACE-Step's timing as exact.
+  - Disguising the SoundFont violin with pitch or volume tricks.
+- Consequences:
+  - On the benchmark, the band is about 2.3 LU lower relative to the lead while the singer sings. The share of piano note time in the voice's register fell from 28 % to 1.3 %, and the piano plays 27 % fewer notes.
+  - That take's breaths are too short for answers.
+  - The dips are baked into the stems, so changing them means arranging again.
+  - Whether it sounds better is the owner's decision (docs/V030.md Phase 5C).
+
 ## Backlog (decisions not yet made)
 - Desktop packaging: Tauri vs Electron vs browser-only.
 - Specific models per feature (separation, transcription, voice conversion, generation) and their licenses.
 - Real-time playback engine location (engine-side audio output vs Web Audio), required before Phase 8.
 - Persistent per-model workers for interactive latency.
 - Plugin (VST3) hosting.
+- Automation lanes in the project model (volume/EQ over time), which would let the vocal-first dips stay editable (ADR-0034).

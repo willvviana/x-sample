@@ -34,6 +34,11 @@ export function CompositionPanel({ client, project, onError }: Props) {
   const [lyrics, setLyrics] = useState<Record<string, string>>({});
   const [voice, setVoice] = useState<"female" | "male" | "any">("female");
   const [kind, setKind] = useState<Kind>("lead");
+  // Vocal-first arrangement (ADR-0034): how the instruments behave while the singer sings.
+  const [pianoUnder, setPianoUnder] = useState(0.5);
+  const [violinUnder, setViolinUnder] = useState<"sustain" | "silent" | "as_written">("sustain");
+  const [answers, setAnswers] = useState(true);
+  const [front, setFront] = useState(0.5);
 
   const load = useCallback(() => {
     client.compositions().then(setComps, () => {
@@ -88,6 +93,30 @@ export function CompositionPanel({ client, project, onError }: Props) {
             : `${KIND_LABEL[kind]}: ACE-Step is singing (about 1-2 minutes on the GPU). The take appears in the AI studio to listen to and accept.`,
         );
       }, fail);
+  };
+
+  const arrange = (c: CompositionInfo, mode: "vocal" | "instrumental") => {
+    const part = c.parts[0];
+    if (!part) return;
+    setStarted(undefined);
+    const body =
+      mode === "vocal"
+        ? {
+            source_id: part.source_id,
+            mode,
+            piano_under_voice: pianoUnder,
+            violin_under_voice: violinUnder,
+            violin_answers: answers,
+            vocal_front: front,
+          }
+        : { source_id: part.source_id, mode };
+    client.arrangeComposition(body).then(() => {
+      setStarted(
+        mode === "vocal"
+          ? "Arranging around the singer: every part is rendered again (under a minute). The take appears in the AI studio; accepting it replaces the instrument parts."
+          : "Arranging as written: every part is rendered again. The take appears in the AI studio.",
+      );
+    }, fail);
   };
 
   return (
@@ -244,6 +273,89 @@ export function CompositionPanel({ client, project, onError }: Props) {
               and placement are measured; whether every word is sung as written is not verified.
             </p>
           </div>
+          <fieldset className="arrangement" data-testid="composition-arrangement">
+            <legend>Arrangement around the vocal</legend>
+            <label>
+              Piano while the singer sings{" "}
+              <select
+                value={String(pianoUnder)}
+                onChange={(e) => {
+                  setPianoUnder(Number(e.target.value));
+                }}
+                data-testid="arrangement-piano"
+              >
+                <option value="0">As written</option>
+                <option value="0.5">Out of the voice&apos;s register</option>
+                <option value="0.7">Lighter</option>
+                <option value="1">Lightest</option>
+              </select>
+            </label>{" "}
+            <label>
+              Violin while the singer sings{" "}
+              <select
+                value={violinUnder}
+                onChange={(e) => {
+                  setViolinUnder(e.target.value as "sustain" | "silent" | "as_written");
+                }}
+                data-testid="arrangement-violin"
+              >
+                <option value="sustain">Soft held notes</option>
+                <option value="silent">Rests</option>
+                <option value="as_written">As written</option>
+              </select>
+            </label>{" "}
+            <label>
+              <input
+                type="checkbox"
+                checked={answers}
+                onChange={(e) => {
+                  setAnswers(e.target.checked);
+                }}
+                data-testid="arrangement-answers"
+              />{" "}
+              Violin answers between phrases
+            </label>{" "}
+            <label>
+              Singer in front{" "}
+              <select
+                value={String(front)}
+                onChange={(e) => {
+                  setFront(Number(e.target.value));
+                }}
+                data-testid="arrangement-front"
+              >
+                <option value="0">No mix change</option>
+                <option value="0.5">Instruments step back a little</option>
+                <option value="0.85">Instruments step back more</option>
+              </select>
+            </label>
+            <p>
+              <button
+                type="button"
+                onClick={() => {
+                  arrange(c, "vocal");
+                }}
+                data-testid="arrangement-vocal"
+              >
+                Arrange around the vocal
+              </button>{" "}
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  arrange(c, "instrumental");
+                }}
+                data-testid="arrangement-instrumental"
+              >
+                Instrumental arrangement (as written)
+              </button>
+            </p>
+            <p className="small muted">
+              By rule from the same score: the key, tempo and harmony stay, and the written score is
+              never lost. The singer&apos;s phrases are estimated from the accepted lead vocal (or
+              from the sung sections when there is none yet). Listening decides whether it works.
+            </p>
+          </fieldset>
           {c.instruments_available.length > 0 && c.parts[0] && (
             <p>
               <select

@@ -74,6 +74,7 @@ export interface ReferenceComparison {
 }
 export type CompositionInfo = components["schemas"]["CompositionInfo"];
 export type RevisionRequest = components["schemas"]["RevisionRequest"];
+export type ArrangementRequest = components["schemas"]["ArrangementRequest"];
 export type VocalRequest = components["schemas"]["VocalRequest"];
 export type LyricsRequest = components["schemas"]["LyricsRequest"];
 export type SongwritingOptions = components["schemas"]["SongwritingOptions"];
@@ -284,6 +285,9 @@ export class EngineClient {
   }
   reviseComposition(body: RevisionRequest): Promise<GenerationJob> {
     return this.post("/api/project/compositions/revise", body);
+  }
+  arrangeComposition(body: ArrangementRequest): Promise<GenerationJob> {
+    return this.post("/api/project/compositions/arrange", body);
   }
   saveProject(): Promise<ProjectView> {
     return this.post("/api/project/save");

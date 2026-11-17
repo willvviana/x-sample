@@ -116,6 +116,10 @@ class CompositionRequest(_Req):
     # (ADR-0032) plays the written score by phrase: dynamics, voicing, rubato, pedalling,
     # legato and vibrato by rule, nothing random.
     performance: Literal["composer", "phrased"] = "composer"
+    # "vocal" (song form only): the piano and the violin leave room for a singer in the sung
+    # sections from the start (ADR-0034; played by the performance layer). Once a lead is
+    # sung, "Arrange around the vocal" follows its actual phrases.
+    focus: Literal["instrumental", "vocal"] = "instrumental"
     # Optional sampled instruments (ADR-0033), e.g. {"piano": "salamander"}. A renderer that is
     # not installed is refused here; one that fails its checks in the worker falls back to the
     # SoundFont and the take says so.
@@ -134,6 +138,30 @@ class RevisionRequest(_Req):
     action: Literal["regenerate", "replace", "add"]
     instrument: str | None = Field(None, pattern=r"^[a-z]{2,16}$")
     sections: list[int] = Field(default_factory=list, max_length=64)
+
+
+class ArrangementRequest(_Req):
+    """A new arrangement of a composition in the project (ADR-0034); `source_id` is any part.
+
+    mode "vocal": the piano and the violin are re-voiced around the lead vocal on the timeline
+    (or around the sung sections of the plan when there is none yet) and step back in the mix
+    while the singer sings; mode "instrumental": the score as written. Both share the stored
+    score: changing the mode never loses it.
+
+    A setting left out keeps the value of the arrangement on the timeline (or the default), so
+    "let the violin answer" after "make the piano softer" keeps the softer piano."""
+
+    source_id: str = Field(min_length=1, max_length=64)
+    mode: Literal["vocal", "instrumental"] = "vocal"
+    # 0 = the piano plays as written under the voice .. 1 = it steps back the most.
+    piano_under_voice: float | None = Field(None, ge=0.0, le=1.0)
+    violin_under_voice: Literal["sustain", "silent", "as_written"] | None = None
+    violin_answers: bool | None = None
+    # Section names where the instruments' own melody is reduced even without singing.
+    reduce_melody_sections: list[str] | None = Field(None, max_length=16)
+    # How far the instruments step back in the mix while the singer sings (0 = not at all).
+    vocal_front: float | None = Field(None, ge=0.0, le=1.0)
+    renderers: dict[Literal["piano"], Literal["soundfont", "salamander"]] | None = None
 
 
 class VocalRequest(_Req):
@@ -724,6 +752,9 @@ def build_generation_router(state: EngineState) -> APIRouter:
             spec.check()
         except composer.CompositionError as exc:
             raise ProjectError(str(exc)) from exc
+        if req.focus == "vocal" and spec.form != "song":
+            raise ProjectError("A vocal focus needs the song form (sections that are sung)")
+        vocal_focus = req.focus == "vocal"
         # Only instruments the piece has (the brief may choose them); the rest is ignored.
         renderers = {k: v for k, v in req.renderers.items() if k in spec.instruments}
         for renderer in renderers.values():
@@ -748,7 +779,8 @@ def build_generation_router(state: EngineState) -> APIRouter:
             "instruments": list(spec.instruments),
             "seed": spec.seed,
             "form": spec.form,
-            "performance": req.performance,
+            "performance": "phrased" if vocal_focus else req.performance,
+            "focus": "vocal" if vocal_focus else "instrumental",
             "renderers": renderers,
         }
         try:
@@ -931,6 +963,162 @@ def build_generation_router(state: EngineState) -> APIRouter:
         return view(job.snapshot())
 
     state.actions["revise"] = revise
+
+    def _has_full_score(root: Path, run_id: str) -> bool:
+        """The take's score holds every part of the piece (not a one-part revision)."""
+        try:
+            score = json.loads(_score_path(root, run_id).read_text("utf-8"))
+        except (ConflictError, OSError, ValueError):
+            return False
+        return "revision_of" not in score
+
+    @api.post(
+        "/project/compositions/arrange",
+        response_model=GenerationJob,
+        status_code=202,
+        tags=["generation"],
+    )
+    def arrange(req: ArrangementRequest) -> GenerationJob:
+        """A vocal-first or instrumental arrangement of the whole piece, as a take; accepting it
+        replaces each instrument part (the previous versions stay for undo)."""
+        problem = runtime.arranger_problem(paths)
+        if problem is not None:
+            raise ConflictError(problem)
+
+        def plan(root: Path, p: Project) -> dict[str, Any]:
+            try:
+                source = p.source(req.source_id)
+            except KeyError:
+                raise ProjectNotFoundError("That part is not in this project") from None
+            gen = source.generation or {}
+            if gen.get("task") not in ("composition", "composition_revision"):
+                raise ProjectError("Only a Structured Composition can be arranged")
+            comp = str(gen.get("composition_id") or gen.get("id"))
+            entry = _compositions(root, p).get(comp)
+            if entry is None:
+                raise ConflictError("That piece is no longer on the timeline")
+            ordered = sorted(entry["parts"], key=lambda x: x["created_at"])
+            newest = {x["slug"]: x for x in ordered}  # the version of each part on the timeline
+            full = [x["run_id"] for x in ordered if _has_full_score(root, x["run_id"])]
+            score_path = _score_path(root, full[-1] if full else comp)
+            meta_file = generation_job.take_dir(root, comp) / generation_job.TAKE_META
+            first = json.loads(meta_file.read_text("utf-8")) if meta_file.is_file() else {}
+            trim = float(((first.get("composition") or {}).get("common_trim_db")) or 0.0)
+            starts = [
+                c.timeline_start - c.source_in
+                for c in p.clips
+                if any(c.source_id == x["source_id"] for x in entry["parts"])
+            ]
+            place_at = max(0, min(starts)) if starts else 0
+            leads = [
+                s
+                for s in p.sources
+                if ((s.generation or {}).get("composition") or {}).get("composition_id") == comp
+                and (s.generation or {}).get("vocal_kind") == "lead"
+                and s.media is not None
+                and any(c.source_id == s.id for c in p.clips)
+            ]
+            lead_media, offset = None, 0.0
+            if leads and req.mode == "vocal":
+                lead = max(leads, key=lambda s: str((s.generation or {}).get("created_at")))
+                assert lead.media is not None
+                lead_media = str(root / lead.media.path)
+                clip = min(
+                    (c for c in p.clips if c.source_id == lead.id), key=lambda c: c.timeline_start
+                )
+                offset = max(0.0, (clip.timeline_start - clip.source_in - place_at) / p.sample_rate)
+            previous: dict[str, Any] = {}
+            for x in reversed(ordered):
+                meta_path = generation_job.take_dir(root, x["run_id"]) / generation_job.TAKE_META
+                try:
+                    taken = json.loads(meta_path.read_text("utf-8"))
+                except (OSError, ValueError):
+                    continue
+                previous = dict((taken.get("arrangement") or {}).get("settings") or {})
+                if previous:
+                    break
+            return {
+                "previous": previous,
+                "base_score": score_path.relative_to(root).as_posix(),
+                "composition_id": comp,
+                "replaces": {slug: x["source_id"] for slug, x in newest.items()},
+                "place_at": place_at,
+                "common_trim_db": max(-60.0, min(0.0, trim)),
+                "lead_media": lead_media,
+                "lead_offset_s": round(offset, 4),
+                "lyrics": p.lyrics or "",
+                "title": str(gen.get("title") or "Composition"),
+            }
+
+        a = svc.read(plan)
+        previous = a.pop("previous")
+
+        def setting(name: str, default: Any) -> Any:
+            given = getattr(req, name)
+            return given if given is not None else previous.get(name, default)
+
+        chosen: dict[str, Any] = {
+            "piano_under_voice": float(setting("piano_under_voice", 0.5)),
+            "violin_under_voice": str(setting("violin_under_voice", "sustain")),
+            "violin_answers": bool(setting("violin_answers", True)),
+            "reduce_melody_sections": list(setting("reduce_melody_sections", [])),
+            "vocal_front": float(setting("vocal_front", 0.5)),
+        }
+        base = json.loads((svc.root() / a["base_score"]).read_text("utf-8"))
+        names = {str(s["name"]) for s in base.get("sections") or []}
+        unknown = [n for n in chosen["reduce_melody_sections"] if n not in names]
+        if unknown:
+            raise ProjectError("The piece has no section called " + ", ".join(unknown))
+        renderers = req.renderers if req.renderers is not None else base.get("renderers") or {}
+        for renderer in renderers.values():
+            if renderer != "soundfont":
+                missing = instruments.problem(instruments.InstrumentPaths(paths.data_dir), renderer)
+                if missing is not None:
+                    raise ConflictError(missing)
+        from xsample.generation import revise as revise_mod
+
+        spec = revise_mod.spec_of(base)
+        title = a.pop("title")
+        params: dict[str, Any] = {
+            "project_dir": str(svc.root()),
+            "data_dir": str(state.settings.data_dir),
+            "run_id": uuid.uuid4().hex,
+            "task": "composition_revision",
+            "prompt": "",
+            "sample_rate": svc.view_required().sample_rate,
+            "title": title[:120],
+            "style": spec.style,
+            "bpm": spec.bpm,
+            "tonic": spec.tonic,
+            "mode": spec.mode,
+            "duration_s": spec.duration_s,
+            "instruments": list(spec.instruments),
+            "seed": spec.seed,
+            "form": spec.form,
+            "arrangement": {
+                **a,
+                "mode": req.mode,
+                **chosen,
+                "renderers": dict(renderers),
+                # Older scores do not record it; the performance layer leaves a decision.
+                "performance": base.get("performance")
+                or (
+                    "phrased"
+                    if any("performance layer" in str(d) for d in base.get("decisions") or [])
+                    else "composer"
+                ),
+            },
+        }
+        try:
+            job = state.jobs.submit("compose_music", params)
+        except JobRejectedError as exc:
+            raise ConflictError(str(exc)) from exc
+        estimates[job.id] = runtime.estimate_seconds(
+            paths, compose_job.TIMING_KEY, spec.duration_s
+        ) * max(1.0, len(spec.instruments) / 2)
+        return view(job.snapshot())
+
+    state.actions["arrange"] = arrange
 
     @api.post(
         "/project/compositions/vocals",
@@ -1157,11 +1345,13 @@ def build_generation_router(state: EngineState) -> APIRouter:
             items.append((folder / generation_job.TAKE_AUDIO, title, described))
         revision = meta.get("revision") if meta.get("task") == "composition_revision" else None
         replaces: str | None = None
+        # An arrangement replaces each instrument's part with its own new version.
+        per_part: dict[str, str] = dict((revision or {}).get("replaces") or {})
         if revision is not None:
             replaces = revision.get("replaces_source_id")
-            if replaces is not None and not svc.read(
-                lambda _r, p: any(c.source_id == replaces for c in p.clips)
-            ):
+            wanted = [replaces] if replaces is not None else list(per_part.values())
+            on_timeline = svc.read(lambda _r, p: {c.source_id for c in p.clips})
+            if any(w not in on_timeline for w in wanted):
                 raise ConflictError(
                     "The part this version replaces is no longer on the timeline; "
                     "its take can still be listened to"
@@ -1183,8 +1373,9 @@ def build_generation_router(state: EngineState) -> APIRouter:
                 "place_at": at,
                 "track_name": name[:120],
             }
-            if replaces is not None:
-                item["replace_source_id"] = replaces
+            target = per_part.get(str(about.get("part"))) if per_part else replaces
+            if target is not None:
+                item["replace_source_id"] = target
                 if revision is not None and revision.get("action") != "replace":
                     item["track_name"] = None  # a new version keeps the track's name
             imports.append(item)
