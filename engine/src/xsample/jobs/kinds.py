@@ -141,14 +141,17 @@ class GenerateParams(_Params):
     data_dir: str
     run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     task: Literal["music", "instrument", "vocals", "transform"]
-    engine: Literal["acestep", "arranger"]
+    engine: Literal["acestep", "arranger", "harmonizer"]
     backend: Literal["vulkan", "cpu"] = "vulkan"
     title: str = Field("", max_length=120)
     prompt: str = Field("", max_length=2000)
     lyrics: str = Field("", max_length=6000)
     vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
     instrument: str | None = Field(None, pattern=r"^[a-z]{3,12}$")
-    vocal_kind: Literal["lead", "backing"] | None = None
+    vocal_kind: Literal["lead", "backing", "harmony"] | None = None
+    # harmonizer (generation/harmony.py): a third above or below the lead, in these sections
+    harmony_above: bool = True
+    harmony_sections: list[str] = Field(default_factory=list, max_length=32)
     fidelity: float = Field(0.8, ge=0.1, le=1.0)
     seed: int = Field(ge=0, le=2**31 - 1)
     duration_s: float | None = Field(None, ge=5.0, le=480.0)
@@ -219,16 +222,18 @@ class ComposeParams(_Params):
     duration_s: float = Field(ge=10.0, le=600.0)
     instruments: list[str] = Field(min_length=1, max_length=9)
     seed: int = Field(ge=0, le=2**31 - 1)
+    form: Literal["auto", "song"] = "auto"
     sample_rate: int = Field(ge=8000, le=192000)
 
 
 class LyricsParams(_Params):
     data_dir: str
     work_dir: str
-    prompt: str = Field(min_length=1, max_length=2000)
+    prompt: str = Field(min_length=1, max_length=4000)
     vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
     backend: Literal["vulkan", "cpu"] = "vulkan"
     seed: int | None = Field(None, ge=0, le=2**31 - 1)
+    inspired_by: str = Field("", max_length=80)  # a passage, for the result's provenance
 
 
 class AssistantParams(_Params):

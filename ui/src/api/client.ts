@@ -42,6 +42,8 @@ export type AssistantRun = components["schemas"]["RunStatus"];
 export type CompositionInfo = components["schemas"]["CompositionInfo"];
 export type RevisionRequest = components["schemas"]["RevisionRequest"];
 export type VocalRequest = components["schemas"]["VocalRequest"];
+export type LyricsRequest = components["schemas"]["LyricsRequest"];
+export type SongwritingOptions = components["schemas"]["SongwritingOptions"];
 export type PlacementItem = components["schemas"]["PlacementItem"];
 export type PlacementResult = components["schemas"]["PlacementResult"];
 export type GenerationCapabilities = components["schemas"]["GenerationCapabilities"];
@@ -600,8 +602,19 @@ export class EngineClient {
   startComposition(body: CompositionRequest): Promise<GenerationJob> {
     return this.post("/api/project/compositions", body);
   }
-  writeLyrics(prompt: string, language = "en"): Promise<GenerationJob> {
-    return this.post("/api/generation/lyrics", { prompt, vocal_language: language });
+  writeLyrics(
+    prompt: string,
+    language = "en",
+    direction?: Omit<LyricsRequest, "prompt" | "vocal_language" | "backend">,
+  ): Promise<GenerationJob> {
+    return this.post("/api/generation/lyrics", {
+      prompt,
+      vocal_language: language,
+      ...(direction ?? {}),
+    });
+  }
+  songwritingOptions(): Promise<SongwritingOptions> {
+    return this.request("/api/generation/songwriting");
   }
   saveLyrics(text: string): Promise<ProjectView> {
     return this.put("/api/project/lyrics", { text });

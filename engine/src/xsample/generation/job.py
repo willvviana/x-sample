@@ -19,12 +19,22 @@ from typing import Any
 import soundfile as sf
 
 from xsample.audio.errors import AudioError, Cancelled
-from xsample.generation import acestep, arranger, midi, post, runtime, vocals
+from xsample.generation import (
+    acestep,
+    arranger,
+    harmony,
+    midi,
+    post,
+    runtime,
+    songwriting,
+    vocals,
+)
 from xsample.generation.proc import ChildCancelled, ChildFailed, run_child
 from xsample.project import layout
 
 GENERATED = "generated"
 TAKE_AUDIO = "take.wav"
+RAW_AUDIO = "raw.wav"
 TAKE_META = "take.json"
 MODEL_RATE = 48000
 MAX_ACESTEP_SECONDS = 480.0  # acestep.cpp caps a request at 600 s of latents
@@ -140,7 +150,9 @@ def _run(
     source_frames = int(params["source_frames"]) if params.get("source_frames") else None
     comp = params.get("composition")
     placed: list[vocals.Placed] = []
-    if comp is not None:
+    if comp is not None and engine == "harmonizer":
+        placed = vocals.place(str(params.get("lyrics", "")), comp["sections"])
+    elif comp is not None:
         # Vocals over a composition: the parts as they are in the project are the backing.
         placed = vocals.place(str(params.get("lyrics", "")), comp["sections"])
         progress(0.01, "Mixing the parts as the backing")
@@ -169,7 +181,42 @@ def _run(
     compare_with: Path | None = None
     timing_key: str
 
-    if engine == "arranger":
+    if engine == "harmonizer":
+        # A harmony written from the lead take itself (generation/harmony.py), no model.
+        if source is None or comp is None:
+            raise AudioError("A harmony is written from a lead vocal of the piece")
+        progress(0.1, "Following the lead's notes")
+        audio, got = sf.read(source, dtype="float32", always_2d=True)
+        wanted = {str(n).lower() for n in params.get("harmony_sections") or []}
+        chosen = [p for p in placed if p.lines and (not wanted or p.name.lower() in wanted
+                                                     or p.part.lower() in wanted)]  # fmt: skip
+        if not chosen:
+            raise AudioError("None of those sections has lyrics to harmonise")
+        check()
+        harm, info = harmony.harmonize(
+            audio.T, got, int(comp["tonic"]), str(comp["mode"]), vocals.sung_ranges(chosen),
+            above=bool(params.get("harmony_above", True)),
+        )  # fmt: skip
+        raw = work / "harmony.wav"
+        sf.write(raw, harm.T, got, subtype="FLOAT")
+        meta["model"] = {
+            "name": "X-Sample harmonizer",
+            "kind": "signal processing of the lead take (pitch tracking + TD-PSOLA); "
+            "not a neural model",
+            "license": "X-Sample's own code",
+        }
+        meta["harmony"] = info
+        meta["fidelity_mapping"] = "not used: the harmony follows the lead note for note"
+        notes.append(
+            f"A {info['method']}, in {', '.join(p.name for p in chosen)}, "
+            f"{-info['level_db_under_lead']:.0f} dB under the lead. Experimental."
+        )
+        source_frames = audio.shape[0]
+        target_frames = source_frames
+        target_peak = None
+        device = "cpu"
+        timing_key = "harmonizer:cpu"
+    elif engine == "arranger":
         if source is None or source_frames is None:
             raise AudioError("The arranger needs a recording to follow")
         context = json.loads(
@@ -290,9 +337,11 @@ def _run(
         # backing inside the sung sections (a lead just under the band, harmonies well under).
         ranges = vocals.sung_ranges(placed)
         lead = params.get("vocal_kind") != "backing"
-        resampled = vocals.gate_and_level(
-            resampled, source, work / "gated.wav", ranges, -4.0 if lead else -12.0
-        )
+        edges: list[dict[str, Any]] = []
+        if engine != "harmonizer":  # the harmonizer has gated and levelled its part already
+            resampled = vocals.gate_and_level(
+                resampled, source, work / "gated.wav", ranges, -4.0 if lead else -12.0, edges
+            )
         meta["composition"] = {
             "composition_id": comp["composition_id"],
             "sections": [
@@ -300,6 +349,7 @@ def _run(
                 for p in placed
             ],
             "sung_ranges": ranges,
+            "gate_edges": edges,
             "bpm": params.get("bpm"),
             "key": params.get("keyscale"),
         }
@@ -337,6 +387,11 @@ def _run(
             "file": TAKE_AUDIO,
         }
     )
+    if comp is not None and engine == "acestep":
+        # The model's own output, before the gate and the level: what a listener compares the
+        # take with when a vocal sounds wrong (Phase 4B diagnosis). Removed with the take.
+        shutil.copyfile(raw, folder / RAW_AUDIO)
+        meta["raw_file"] = RAW_AUDIO
     shutil.rmtree(work, ignore_errors=True)
     (folder / TAKE_META).write_text(json.dumps(meta, indent=1), "utf-8")
     progress(1.0, "Done")
@@ -551,8 +606,21 @@ def write_lyrics(
         raise AudioError(str(exc)) from exc
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    text = str(result.get("lyrics", "")).strip()
+    check_ = songwriting.scripture_check(text)
+    inspired = str(params.get("inspired_by") or "").strip()
     return {
-        "lyrics": str(result.get("lyrics", "")).strip(),
+        "lyrics": text,
+        "provenance": {
+            **check_,
+            "inspired_by": inspired or None,
+            "note": (f"Original lyrics inspired by {inspired}; " if inspired else "")
+            + (
+                "lines that use Scripture wording are listed."
+                if check_["quoted_lines"]
+                else "no well-known Scripture wording found."
+            ),
+        },
         "description": str(result.get("caption", "")).strip(),
         "bpm": result.get("bpm"),
         "keyscale": result.get("keyscale"),

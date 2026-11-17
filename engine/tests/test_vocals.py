@@ -154,7 +154,8 @@ def test_the_assistant_writes_a_chorus_sings_it_and_edits_the_new_vocal(
     assert lyric.edit is not None and lyric.edit.params["section"] == "Climax"
     assert lead.accept and lead.creates == "Lead vocal"  # harmonies and the gain depend on it
     assert not harmonies.accept and harmonies.request == {
-        "source_id": source, "vocal_kind": "backing", "voice": "female"}  # fmt: skip
+        "source_id": source, "vocal_kind": "harmony", "voice": "female",
+        "harmony": "above"}  # fmt: skip
     assert gain.deferred == actions[3]
     # The lyrics edit is an ordinary, undoable edit.
     report = tools.execute(svc, [lyric.edit])
@@ -173,7 +174,7 @@ def test_singing_without_lyrics_or_harmonies_without_a_lead_are_refused(
     for actions, why in (
         ([{"action": "sing", "part": "lead", "voice": "any"}], "no lyrics"),
         ([{"action": "write_lyrics", "section": "Verse", "lines": ["la"]},
-          {"action": "sing", "part": "harmonies", "voice": "any"}], "lead vocal"),
+          {"action": "sing", "part": "harmonies", "voice": "any"}], "lead first"),
     ):  # fmt: skip
         plan = svc.read(lambda _r, p, a=actions: planner.resolve(
             p, {"reply": "", "actions": a}, ctx, "t"))  # fmt: skip

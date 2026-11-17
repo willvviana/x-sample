@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from xsample.analysis.effective import effective
 from xsample.analysis.schema import AnalysisResult
 from xsample.api import schemas
-from xsample.generation import arranger, brief, compose_job, composer, runtime
+from xsample.generation import arranger, brief, compose_job, composer, runtime, songwriting
 from xsample.generation import job as generation_job
 from xsample.generation import vocals as vocals_mod
 from xsample.jobs.manager import JobNotFoundError, JobRejectedError
@@ -101,6 +101,9 @@ class CompositionRequest(_Req):
     duration_s: float | None = Field(None, ge=10.0, le=600.0)
     instruments: list[str] | None = Field(None, min_length=1, max_length=9)
     seed: int | None = Field(None, ge=0, le=2**31 - 1)
+    # "song": introduction, verse, chorus and ending (for sung pieces); "auto": the
+    # instrumental forms.
+    form: Literal["auto", "song"] = "auto"
 
 
 class RevisionRequest(_Req):
@@ -122,7 +125,14 @@ class VocalRequest(_Req):
 
     source_id: str = Field(min_length=1, max_length=64)
     lyrics: str = Field(min_length=1, max_length=6000)
-    vocal_kind: Literal["lead", "backing"] = "lead"
+    # "harmony": a third above or below the lead on the timeline, written from it
+    # (generation/harmony.py, no model); "backing": ACE-Step's backing vocals (experimental:
+    # they tend to double the lead, docs/V030.md Phase 4B).
+    vocal_kind: Literal["lead", "backing", "harmony"] = "lead"
+    harmony: Literal["above", "below"] = "above"
+    # Section names (or song parts such as "Chorus") the harmony is in; empty = every
+    # section with lyrics.
+    sections: list[str] = Field(default_factory=list, max_length=32)
     voice: Literal["female", "male", "any"] = "any"
     prompt: str = Field("", max_length=300)
     seed: int | None = Field(None, ge=0, le=2**31 - 1)
@@ -155,6 +165,20 @@ class LyricsRequest(_Req):
     prompt: str = Field(min_length=3, max_length=2000)
     vocal_language: str = Field("en", pattern=r"^[a-z]{2,8}$")
     backend: Literal["auto", "vulkan", "cpu"] = "auto"
+    # Optional songwriting direction (generation/songwriting.py); "none" keeps the prompt as is.
+    direction: Literal["none", "worship"] = "none"
+    worship_style: str = Field("worship", pattern=r"^[a-z_]{2,24}$")
+    passage: str = Field("", max_length=80)
+    theme: str = Field("", max_length=300)
+    mood: str = Field("", max_length=120)
+    vocal_style: str = Field("", max_length=120)
+    instruments: str = Field("", max_length=200)
+
+
+class SongwritingOptions(BaseModel):
+    directions: dict[str, str]
+    worship_styles: dict[str, str]
+    passages: dict[str, str]
 
 
 class LyricsText(_Req):
@@ -663,6 +687,7 @@ def build_generation_router(state: EngineState) -> APIRouter:
             duration_s=req.duration_s if req.duration_s is not None else found["duration_s"],
             instruments=tuple(req.instruments or found["instruments"]),
             seed=req.seed if req.seed is not None else secrets.randbelow(2**31),
+            form=req.form,
         )
         try:
             spec.check()
@@ -683,6 +708,7 @@ def build_generation_router(state: EngineState) -> APIRouter:
             "duration_s": spec.duration_s,
             "instruments": list(spec.instruments),
             "seed": spec.seed,
+            "form": spec.form,
         }
         try:
             job = state.jobs.submit("compose_music", params)
@@ -872,9 +898,10 @@ def build_generation_router(state: EngineState) -> APIRouter:
         tags=["generation"],
     )
     def sing(req: VocalRequest) -> GenerationJob:
-        """A lead vocal or harmonies sung by ACE-Step over a composition, on its own track once
-        accepted. The instrumental parts are not changed."""
-        problem = runtime.acestep_problem(paths, need_base=True)
+        """A lead vocal or harmonies sung by ACE-Step over a composition, or a harmony written
+        from the lead, on its own track once accepted. The instrumental parts are not changed."""
+        dsp = req.vocal_kind == "harmony"
+        problem = None if dsp else runtime.acestep_problem(paths, need_base=True)
         if problem is not None:
             raise ConflictError(problem)
 
@@ -906,7 +933,21 @@ def build_generation_router(state: EngineState) -> APIRouter:
                 ]  # fmt: skip
             starts = [c.timeline_start - c.source_in for c in p.clips
                       if any(c.source_id == x["source_id"] for x in entry["parts"])]  # fmt: skip
+            lead_media = None
+            if dsp:
+                leads = [
+                    s for s in p.sources
+                    if ((s.generation or {}).get("composition") or {}).get("composition_id") == comp
+                    and (s.generation or {}).get("vocal_kind") == "lead"
+                    and any(c.source_id == s.id for c in p.clips) and s.media is not None
+                ]  # fmt: skip
+                if not leads:
+                    raise ConflictError("Accept a lead vocal for this piece first")
+                newest_lead = max(leads, key=lambda s: str((s.generation or {}).get("created_at")))
+                assert newest_lead.media is not None
+                lead_media = newest_lead.media.path
             return {
+                "lead_media": lead_media,
                 "composition_id": comp,
                 "context": [m.path for m in context if m is not None][:16],
                 "sections": score["sections"],
@@ -929,14 +970,15 @@ def build_generation_router(state: EngineState) -> APIRouter:
             raise ProjectError(str(exc)) from exc
         root = svc.root()
         run_id = uuid.uuid4().hex
-        backend = backend_for(req.backend)
-        label = "Harmonies" if req.vocal_kind == "backing" else "Lead vocal"
+        backend = "cpu" if dsp else backend_for(req.backend)
+        label = {"backing": "Harmonies", "harmony": "Harmony"}.get(req.vocal_kind, "Lead vocal")
+        lead_media = info.pop("lead_media")
         params: dict[str, Any] = {
             "project_dir": str(root),
             "data_dir": str(state.settings.data_dir),
             "run_id": run_id,
             "task": "vocals",
-            "engine": "acestep",
+            "engine": "harmonizer" if dsp else "acestep",
             "backend": backend,
             "title": label,
             "prompt": req.prompt.strip(),
@@ -953,14 +995,18 @@ def build_generation_router(state: EngineState) -> APIRouter:
         seconds = info.pop("seconds")
         info.pop("title")
         params["composition"] = info
+        if dsp:
+            params.update({"media_path": lead_media, "harmony_above": req.harmony == "above",
+                           "harmony_sections": req.sections, "title": "Harmony"})  # fmt: skip
         try:
             job = state.jobs.submit("generate_audio", params)
         except JobRejectedError as exc:
             shutil.rmtree(generation_job.take_dir(root, run_id), ignore_errors=True)
             raise ConflictError(str(exc)) from exc
-        estimates[job.id] = runtime.estimate_seconds(
-            paths, timing_key("vocals", "acestep", backend), seconds
-        )
+        estimates[job.id] = (
+            max(5.0, seconds * 0.15) if dsp
+            else runtime.estimate_seconds(paths, timing_key("vocals", "acestep", backend), seconds)
+        )  # fmt: skip
         return view(job.snapshot())
 
     state.actions["sing"] = sing
@@ -1144,21 +1190,40 @@ def build_generation_router(state: EngineState) -> APIRouter:
             raise ConflictError(problem)
         backend = backend_for(req.backend)
         work = state.settings.data_dir / "work" / f"lyrics-{uuid.uuid4().hex}"
+        prompt = req.prompt.strip()
+        if req.direction == "worship":
+            if req.worship_style not in songwriting.WORSHIP_STYLES:
+                raise ProjectError(f"Unknown worship style '{req.worship_style}'")
+            prompt = songwriting.lyric_prompt(
+                style=req.worship_style, passage=req.passage, theme=req.theme, mood=req.mood,
+                language=req.vocal_language, vocal_style=req.vocal_style,
+                instruments=req.instruments,
+            ) + f" {prompt}"  # fmt: skip
         try:
             job = state.jobs.submit(
                 "write_lyrics",
                 {
                     "data_dir": str(state.settings.data_dir),
                     "work_dir": str(work),
-                    "prompt": req.prompt.strip(),
+                    "prompt": prompt,
                     "vocal_language": req.vocal_language,
                     "backend": backend,
+                    "inspired_by": req.passage.strip() if req.direction == "worship" else "",
                 },
             )
         except JobRejectedError as exc:
             raise ConflictError(str(exc)) from exc
         estimates[job.id] = runtime.estimate_seconds(paths, f"lm:{backend}", 60.0)
         return view(job.snapshot())
+
+    @api.get("/generation/songwriting", response_model=SongwritingOptions, tags=["generation"])
+    def songwriting_options() -> SongwritingOptions:
+        """The optional songwriting directions Create offers for lyrics."""
+        return SongwritingOptions(
+            directions=songwriting.DIRECTIONS,
+            worship_styles={k: str(v["label"]) for k, v in songwriting.WORSHIP_STYLES.items()},
+            passages={k: v["theme"] for k, v in songwriting.PASSAGES.items()},
+        )
 
     @api.put("/project/lyrics", response_model=ProjectView, tags=["generation"])
     def save_lyrics(req: LyricsText) -> ProjectView:

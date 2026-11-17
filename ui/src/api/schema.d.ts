@@ -1288,8 +1288,8 @@ export interface paths {
     put?: never;
     /**
      * Sing
-     * @description A lead vocal or harmonies sung by ACE-Step over a composition, on its own track once
-     *     accepted. The instrumental parts are not changed.
+     * @description A lead vocal or harmonies sung by ACE-Step over a composition, or a harmony written
+     *     from the lead, on its own track once accepted. The instrumental parts are not changed.
      */
     post: operations["sing_api_project_compositions_vocals_post"];
     delete?: never;
@@ -1397,6 +1397,26 @@ export interface paths {
     put?: never;
     /** Write Lyrics */
     post: operations["write_lyrics_api_generation_lyrics_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/generation/songwriting": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Songwriting Options
+     * @description The optional songwriting directions Create offers for lyrics.
+     */
+    get: operations["songwriting_options_api_generation_songwriting_get"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2030,6 +2050,12 @@ export interface components {
       instruments?: string[] | null;
       /** Seed */
       seed?: number | null;
+      /**
+       * Form
+       * @default auto
+       * @enum {string}
+       */
+      form: "auto" | "song";
     };
     /** Compressor */
     Compressor: {
@@ -2809,6 +2835,42 @@ export interface components {
        * @enum {string}
        */
       backend: "auto" | "vulkan" | "cpu";
+      /**
+       * Direction
+       * @default none
+       * @enum {string}
+       */
+      direction: "none" | "worship";
+      /**
+       * Worship Style
+       * @default worship
+       */
+      worship_style: string;
+      /**
+       * Passage
+       * @default
+       */
+      passage: string;
+      /**
+       * Theme
+       * @default
+       */
+      theme: string;
+      /**
+       * Mood
+       * @default
+       */
+      mood: string;
+      /**
+       * Vocal Style
+       * @default
+       */
+      vocal_style: string;
+      /**
+       * Instruments
+       * @default
+       */
+      instruments: string;
     };
     /** LyricsText */
     LyricsText: {
@@ -3745,6 +3807,21 @@ export interface components {
       /** Name */
       name?: string | null;
     };
+    /** SongwritingOptions */
+    SongwritingOptions: {
+      /** Directions */
+      directions: {
+        [key: string]: string;
+      };
+      /** Worship Styles */
+      worship_styles: {
+        [key: string]: string;
+      };
+      /** Passages */
+      passages: {
+        [key: string]: string;
+      };
+    };
     /** SourceView */
     SourceView: {
       /** Id */
@@ -4298,7 +4375,15 @@ export interface components {
        * @default lead
        * @enum {string}
        */
-      vocal_kind: "lead" | "backing";
+      vocal_kind: "lead" | "backing" | "harmony";
+      /**
+       * Harmony
+       * @default above
+       * @enum {string}
+       */
+      harmony: "above" | "below";
+      /** Sections */
+      sections?: string[];
       /**
        * Voice
        * @default any
@@ -6982,6 +7067,26 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  songwriting_options_api_generation_songwriting_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SongwritingOptions"];
         };
       };
     };

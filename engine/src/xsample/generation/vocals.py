@@ -49,6 +49,11 @@ MAX_LINE = 120
 # the generation time.
 GUIDANCE = 7.0
 UNSUNG = 0.1  # a section with lyrics voiced less than this is "unsung"
+# An instrumental section before the first lyrics voiced more than this: the model started
+# the verse inside the introduction and the gate drops those words. Phase 4B, 27 takes: the
+# takes whose words were in their sections had 1-57 % of the introduction voiced (breaths,
+# hums, a pickup); the ones that sang the verse early 67-92 %.
+EARLY = 0.65
 # Median sung pitch (MIDI) expected for a requested voice: C4-C6 female, C2-G4 male.
 REGISTER = {"female": (60, 84), "male": (36, 67)}
 _TAG = re.compile(r"^\[(.{1,60})\]$")
@@ -220,6 +225,84 @@ def gate(audio: np.ndarray, rate: int, ranges: list[tuple[float, float]],
     return (audio * env).astype(np.float32)
 
 
+def _envelope_db(mono: np.ndarray, rate: int, hop_s: float = 0.01) -> np.ndarray:
+    hop = max(1, int(hop_s * rate))
+    n = len(mono) // hop
+    frames = mono[: n * hop].reshape(n, hop).astype(np.float64)
+    out: np.ndarray = 20 * np.log10(np.sqrt(np.mean(frames**2, axis=1)) + 1e-9)
+    return out
+
+
+def phrase_ranges(audio: np.ndarray, rate: int, ranges: list[tuple[float, float]],
+                  reach_s: float = 2.5, tail_s: float = 2.5
+                  ) -> tuple[list[tuple[float, float]], list[dict[str, Any]]]:  # fmt: skip
+    """`ranges` moved to the phrase boundaries of the voice in `audio` (channels, samples).
+
+    The plain gate opens 0.4 s before a sung section and closes 1.5 s after it, wherever the
+    voice is: a pickup sung just before the section, or a held last word, was cut in the middle
+    (Still Water v2: the chorus phrase began 1.8 beats before its section). Here each edge moves
+    to the nearest rest of the voice (at least 80 ms more than 30 dB under its loud level):
+    back by up to `reach_s` to where the phrase that crosses the start begins, and forward by
+    up to `tail_s` to where the last phrase ends. An edge with no rest within reach stays where
+    it was and is reported as cutting a phrase. Returns the new ranges and one row per edge."""
+    env = _envelope_db(audio.mean(axis=0), rate)
+    if not len(env):
+        return ranges, []
+    loud = float(np.percentile(env, 95))
+    quiet = env < loud - 30
+    active = env > loud - 25
+    hop = 0.01
+    rest = 8  # 80 ms
+    run = np.zeros(len(quiet), np.int32)  # length of the quiet run ending at each frame
+    for i, q in enumerate(quiet):
+        run[i] = run[i - 1] + 1 if q and i else int(q)
+
+    def rest_before(i: int, lo: int) -> int | None:
+        for k in range(min(i, len(env) - 1), lo - 1, -1):
+            if run[k] >= rest:
+                return k + 1
+        return None
+
+    def rest_after(i: int, hi: int) -> int | None:
+        for k in range(max(0, i), min(hi, len(env) - rest)):
+            if quiet[k] and run[k + rest - 1] >= rest:
+                return k
+        return None
+
+    def at(t: float) -> bool:
+        k = int(t / hop)
+        lo, hi = max(0, k - 2), min(len(active), k + 3)
+        return bool(active[lo:hi].any())
+
+    out: list[tuple[float, float]] = []
+    rows: list[dict[str, Any]] = []
+    for a, b in ranges:
+        start, end = a, b + 1.5  # the plain gate's edges
+        row: dict[str, Any] = {"start_s": round(a, 2), "end_s": round(b, 2)}
+        if at(start):
+            k = rest_before(int(start / hop), max(0, int((a - reach_s) / hop)))
+            row["start_in_phrase"] = k is None
+            if k is not None:
+                start = max(0.0, k * hop - 0.05)
+        if at(end):
+            k = rest_after(int(b / hop), int((b + tail_s) / hop))
+            row["end_in_phrase"] = k is None
+            if k is not None:
+                end = k * hop + 0.1
+        elif (k := rest_after(int(b / hop), int(end / hop))) is not None:
+            end = k * hop + 0.1  # close at the first rest after the section, not later
+        row["gate_s"] = [round(start, 2), round(end, 2)]
+        out.append((start, end))
+        rows.append(row)
+    merged: list[tuple[float, float]] = []
+    for a, b in out:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(b, merged[-1][1]))
+        else:
+            merged.append((a, b))
+    return merged, rows
+
+
 def mix_parts(files: list[Path], dst: Path, rate: int, trim_db: float) -> int:
     """Sum the composition's part files (as the project has them) into a stereo backing.
 
@@ -260,7 +343,8 @@ def _rms_inside(audio: np.ndarray, rate: int, ranges: list[tuple[float, float]])
 
 
 def gate_and_level(raw: Path, backing: Path, dst: Path, ranges: list[tuple[float, float]],
-                   level_db: float) -> Path:  # fmt: skip
+                   level_db: float, edges_report: list[dict[str, Any]] | None = None
+                   ) -> Path:  # fmt: skip
     """The vocal silenced outside `ranges`, at `level_db` against the backing's RMS inside
     them, its peak never above `PEAK` (the composer's band peaks at -3 dBFS: the two together
     must not clip). Whole-file reads: a song is minutes long."""
@@ -268,7 +352,11 @@ def gate_and_level(raw: Path, backing: Path, dst: Path, ranges: list[tuple[float
     back, back_rate = sf.read(backing, dtype="float32", always_2d=True)
     if back_rate != rate:
         raise LyricsError("The backing and the vocal have different sample rates")
-    gated = gate(audio.T, rate, ranges)
+    edges, rows = phrase_ranges(audio.T, rate, ranges)
+    if edges_report is not None:
+        edges_report.extend(rows)
+    # The edges sit on the voice's rests now: short fades, no extra tail.
+    gated = gate(audio.T, rate, edges, fade_s=0.08, tail_s=0.0)
     voice = _rms_inside(gated, rate, ranges)
     band = _rms_inside(back.T, rate, ranges)
     if voice < 1e-5:
@@ -348,12 +436,18 @@ def resample(x: np.ndarray, rate: int, to: int) -> np.ndarray:
 def retry_reason(m: dict[str, Any], voice: str) -> str | None:
     """Why a take is worth singing again with another seed, or None.
 
-    Both rules come from the 2026-11-17 measurements (docs/V030.md): sections with lyrics left
-    (almost) unsung, and a median sung pitch outside the asked voice's usual range (pitch does
-    not decide a voice's gender; it is the measurable part of "female" or "male")."""
-    sung = [s["voiced_fraction"] for s in m.get("sections", []) if s["lines"]]
+    The rules come from measurements (docs/V030.md): sections with lyrics left (almost) unsung,
+    a median sung pitch outside the asked voice's usual range (pitch does not decide a voice's
+    gender; it is the measurable part of "female" or "male"), and (Phase 4B) singing through
+    the instrumental introduction."""
+    rows = m.get("sections", [])
+    sung = [s["voiced_fraction"] for s in rows if s["lines"]]
     if sung and min(sung) < UNSUNG:
         return f"a section with lyrics was almost unsung (voice {min(sung):.0%} of the time)"
+    first = next((i for i, s in enumerate(rows) if s["lines"]), 0)
+    before = [s["voiced_fraction"] for s in rows[:first]]
+    if before and max(before) > EARLY:
+        return f"the voice sang through the introduction ({max(before):.0%} of it)"
     median = m.get("median_midi")
     if median is not None:
         low, high = REGISTER.get(voice, (0, 127))

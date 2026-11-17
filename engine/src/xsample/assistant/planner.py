@@ -23,7 +23,7 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 from xsample.assistant import tools
-from xsample.generation import composer
+from xsample.generation import composer, songwriting
 from xsample.project import ops
 from xsample.project.model import Effects, Project
 
@@ -72,6 +72,14 @@ def _range(lo: float, hi: float, integer: bool = False) -> dict[str, Any]:
     return {"type": "integer" if integer else "number", "minimum": lo, "maximum": hi}
 
 
+# Words added to the singer's caption for a delivery (the model follows them loosely; nothing
+# guarantees how a take sounds).
+DELIVERY = {
+    "natural": "",
+    "soft": "soft, gentle and intimate delivery, breathy, quiet dynamics",
+    "powerful": "powerful, full-voiced delivery, strong dynamics",
+}
+
 ACTIONS_HELP: dict[str, str] = {
     "set_gain": "set a track's volume in dB (0 = unchanged level, -6 = half as loud)",
     "change_gain": "make a track louder (+dB) or quieter (-dB) than it is now",
@@ -97,9 +105,10 @@ ACTIONS_HELP: dict[str, str] = {
     "add_instrument": "add an instrument part to the composition (a take)",
     "write_lyrics": "write the lyrics of one section of the composition yourself: lines are "
     "short singable lines (4 to 8 lines of 5 to 9 words, rhyming when it fits)",
-    "sing": "a voice sings the project's lyrics over the composition (a take): part lead or "
-    "harmonies (harmonies are sung against the lead vocal); voice female, male or any. "
-    "The new track is 'Lead vocal' or 'Harmonies'",
+    "sing": "a voice sings the project's lyrics over the composition (a take). part lead: a "
+    "new lead vocal (track 'Lead vocal'; delivery soft, natural or powerful). part harmonies: "
+    "a harmony a third above or below the lead, written from the lead itself, only in the "
+    "named sections (track 'Harmony'; needs a lead vocal). voice female, male or any",
     "export": "export the whole mix as a file; master=true makes it -14 LUFS",
     "save": "save the project",
     "undo": "undo the last edit",
@@ -113,7 +122,7 @@ def schema(p: Project, ctx: Context) -> dict[str, Any]:
     # can make a part and then edit it.
     future = {composer.INSTRUMENTS[i]["label"] for c in ctx.compositions for i in c.available}
     if ctx.compositions:
-        future |= {"Lead vocal", "Harmonies"}
+        future |= {"Lead vocal", "Harmony"}
     sung = [s["name"] for c in ctx.compositions for s in c.sections if s.get("sung")]
     lyric_sections = sorted(set(sung)) + (["Verse", "Chorus", "Bridge"] if sung else [])
     names = sorted({t.name for t in p.tracks} | {str(n) for n in future}) or ["(no tracks)"]
@@ -195,7 +204,17 @@ def schema(p: Project, ctx: Context) -> dict[str, Any]:
         ),
         _obj(
             "sing",
-            {"part": {"enum": ["lead", "harmonies"]}, "voice": {"enum": ["female", "male", "any"]}},
+            {
+                "part": {"enum": ["lead", "harmonies"]},
+                "voice": {"enum": ["female", "male", "any"]},
+                "delivery": {"enum": list(DELIVERY)},
+                "harmony": {"enum": ["above", "below"]},
+                "sections": {
+                    "type": "array",
+                    "items": {"enum": lyric_sections or ["(none)"]},
+                    "maxItems": 8,
+                },
+            },
             ["part", "voice"],
         ),
         _obj(
@@ -313,6 +332,19 @@ Rules:
   asks for: harmonies alone do not need a new lead when the track "Lead vocal" exists.
 - To switch one effect off, set its amount to 0 with set_effects; effects_off only when the
   user asks for every effect of a track to be off.
+- "Remove the echo from the vocals": set reverb and delay to 0 on the vocal tracks, and mute
+  the track "Harmonies" if there is one (those backing vocals double the lead and sound like
+  an echo). "Disable the harmonies": mute "Harmonies" and/or "Harmony". "More prominent"
+  vocal: change_gain on "Lead vocal" by about +2 dB.
+- "Keep the instruments unchanged": no action on an instrument track or part.
+- "A softer delivery" or "more emotional" for the lead: sing part lead with delivery soft
+  (or powerful). "Natural", "less robotic": you cannot promise how a voice sounds; say so
+  in "reply" and offer what exists (sing again with another seed and delivery natural, set
+  the vocal's reverb and delay to 0, mute "Harmonies").
+- Lyrics inspired by Scripture (a psalm, a book): write original lines that carry the
+  passage's meaning; never copy a Bible translation (a few words that every translation
+  shares, such as "the Lord is my shepherd", at most). Say in "reply" that the lyrics are
+  original and inspired by the passage. Passages and their themes: {passages}.
 - "reply" is one or two short sentences saying what you will do (nothing has happened yet:
   the user confirms the plan first). Every change you mention must be in "actions".
 
@@ -369,7 +401,10 @@ def build_prompt(p: Project, ctx: Context, request: str) -> str:
     actions = "\n".join(f"- {name}: {text}" for name, text in ACTIONS_HELP.items())
     examples = "\n".join(f"User: {q}\n{json.dumps(r)}" for q, r in EXAMPLES)
     system = (
-        SYSTEM.format(actions=actions)
+        SYSTEM.format(
+            actions=actions,
+            passages="; ".join(f"{k}: {v['theme']}" for k, v in songwriting.PASSAGES.items()),
+        )
         + "\nExamples:\n"
         + examples
         + "\n\nThe project now:\n"
@@ -604,23 +639,50 @@ def _resolve_one(p: Project, ctx: Context, a: dict[str, Any]) -> list[PlannedSte
             raise _Refused("there is no Structured Composition to sing over")
         comp = ctx.compositions[0]
         lead = a["part"] == "lead"
-        label = "Lead vocal" if lead else "Harmonies"
+        label = "Lead vocal" if lead else "Harmony"
         voice = str(a["voice"])
-        body = {
+        vocal: dict[str, Any] = {
             "source_id": comp.parts[0]["source_id"],
-            "vocal_kind": "lead" if lead else "backing",
+            "vocal_kind": "lead" if lead else "harmony",
             "voice": voice,
         }
         who = "" if voice == "any" else f"{voice} "
+        delivery = str(a.get("delivery") or "natural")
+        if lead and DELIVERY.get(delivery):
+            vocal["prompt"] = DELIVERY[delivery]
+        sec_names = {str(s["name"]).lower(): str(s["name"]) for s in comp.sections}
+        sec_roles = {str(s.get("role")): str(s["name"]) for s in comp.sections}
+        chosen: list[str] = []
+        for want in a.get("sections") or []:
+            w = str(want)
+            by_part = {"chorus": sec_roles.get("peak"), "verse": sec_roles.get("theme"),
+                       "bridge": sec_roles.get("development")}  # fmt: skip
+            real = sec_names.get(w.lower()) or by_part.get(w.lower())
+            if real is None:
+                raise _Refused(f"the piece has no section '{w}'")
+            chosen.append(real)
+        if lead and chosen:
+            raise _Refused(
+                "a lead vocal is sung over the whole piece; singing only one section again "
+                "is not supported yet (sing a new lead and keep the take you prefer)"
+            )
+        if not lead:
+            vocal["harmony"] = str(a.get("harmony") or "above")
+            if chosen:
+                vocal["sections"] = chosen
+        where = f" in {', '.join(chosen)}" if chosen else ""
         return [
             PlannedStep(
                 action=kind,
                 summary=(
-                    f"Sing the lyrics as a {who}lead vocal" if lead else f"Sing {who}harmonies"
+                    f"Sing the lyrics as a {who}lead vocal"
+                    + (f" ({delivery} delivery)" if delivery != "natural" else "")
+                    if lead
+                    else f"Write a harmony a third {vocal['harmony']} the lead{where}"
                 )
                 + f" over '{comp.title}' (a take to listen to and accept)",
                 kind="sing",
-                request=body,
+                request=vocal,
                 consequential=True,
                 creates=label,
             )
@@ -862,13 +924,13 @@ def resolve(p: Project, data: dict[str, Any], ctx: Context, interpreter: str) ->
                     )
                     if not lyrics_ready:
                         raise _Refused("there are no lyrics yet; write them first")
-                    if step.request and step.request["vocal_kind"] == "backing":
+                    if step.request and step.request["vocal_kind"] in ("backing", "harmony"):
                         lead_made = made.get("Lead vocal")
                         if lead_made is not None:
                             _needs(lead_made)
                         elif not any(t.name == "Lead vocal" for t in p.tracks):
                             raise _Refused(
-                                "harmonies are sung against a lead vocal; sing the lead first"
+                                "a harmony is written from a lead vocal; sing the lead first"
                             )
                 if step.creates:
                     made[step.creates] = step

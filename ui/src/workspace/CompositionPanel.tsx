@@ -2,6 +2,17 @@ import { useCallback, useEffect, useState } from "react";
 
 import type { CompositionInfo, EngineClient, ProjectView } from "../api/client";
 
+/** "harmony": a third above the lead, written from it (no model), in the chorus only or in
+ * every sung section; "backing": ACE-Step's backing vocals (experimental: they tend to double
+ * the lead and sound like an echo). */
+type Kind = "lead" | "harmony-chorus" | "harmony-all" | "backing";
+const KIND_LABEL: Record<Kind, string> = {
+  lead: "Lead vocal",
+  "harmony-chorus": "Harmony",
+  "harmony-all": "Harmony",
+  backing: "Harmonies",
+};
+
 interface Props {
   client: EngineClient;
   project: ProjectView;
@@ -22,7 +33,7 @@ export function CompositionPanel({ client, project, onError }: Props) {
   // Lyrics being edited, per piece; saved to the project (one undo step) before singing.
   const [lyrics, setLyrics] = useState<Record<string, string>>({});
   const [voice, setVoice] = useState<"female" | "male" | "any">("female");
-  const [kind, setKind] = useState<"lead" | "backing">("lead");
+  const [kind, setKind] = useState<Kind>("lead");
 
   const load = useCallback(() => {
     client.compositions().then(setComps, () => {
@@ -63,14 +74,18 @@ export function CompositionPanel({ client, project, onError }: Props) {
           source_id: part.source_id,
           lyrics: text,
           voice,
-          vocal_kind: kind,
+          vocal_kind: kind.startsWith("harmony") ? "harmony" : (kind as "lead" | "backing"),
+          harmony: "above",
+          sections: kind === "harmony-chorus" ? ["Chorus"] : [],
           prompt: "",
           backend: "auto",
         }),
       )
       .then(() => {
         setStarted(
-          `${kind === "lead" ? "Lead vocal" : "Harmonies"}: ACE-Step is singing (about 1-2 minutes on the GPU). The take appears in the AI studio to listen to and accept.`,
+          kind.startsWith("harmony")
+            ? "Harmony: written from the lead vocal (a few seconds). The take appears in the AI studio to listen to and accept."
+            : `${KIND_LABEL[kind]}: ACE-Step is singing (about 1-2 minutes on the GPU). The take appears in the AI studio to listen to and accept.`,
         );
       }, fail);
   };
@@ -201,12 +216,16 @@ export function CompositionPanel({ client, project, onError }: Props) {
                 aria-label="Vocal part"
                 value={kind}
                 onChange={(e) => {
-                  setKind(e.target.value as "lead" | "backing");
+                  setKind(e.target.value as Kind);
                 }}
                 data-testid="composition-vocal-kind"
               >
                 <option value="lead">Lead vocal</option>
-                <option value="backing">Harmonies (sung against the lead)</option>
+                <option value="harmony-chorus">
+                  Harmony in the chorus (a third above the lead)
+                </option>
+                <option value="harmony-all">Harmony in every sung section</option>
+                <option value="backing">Backing vocals by ACE-Step (experimental)</option>
               </select>{" "}
               <button
                 type="button"
@@ -219,9 +238,10 @@ export function CompositionPanel({ client, project, onError }: Props) {
               </button>
             </p>
             <p className="small muted">
-              ACE-Step 1.5 sings over the piece as it is in the project, on its own track once
-              accepted. Pitch and placement are measured; whether every word is sung as written is
-              not verified yet.
+              ACE-Step 1.5 sings the lead over the piece as it is in the project, on its own track
+              once accepted. A harmony is written from the accepted lead (a third above it, in the
+              key; experimental). ACE-Step&apos;s own backing vocals tend to double the lead. Pitch
+              and placement are measured; whether every word is sung as written is not verified.
             </p>
           </div>
           {c.instruments_available.length > 0 && c.parts[0] && (

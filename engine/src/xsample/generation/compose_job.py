@@ -51,6 +51,7 @@ def spec_from(params: dict[str, Any]) -> composer.Spec:
         duration_s=float(params["duration_s"]),
         instruments=tuple(params["instruments"]),
         seed=int(params["seed"]),
+        form=str(params.get("form") or "auto"),
     )
 
 
@@ -288,4 +289,4 @@ def _run(
 
 def params_spec(params: dict[str, Any]) -> dict[str, Any]:
     keys = ("title", "style", "bpm", "tonic", "mode", "duration_s", "instruments", "seed")
-    return {k: params[k] for k in keys}
+    return {**{k: params[k] for k in keys}, "form": params.get("form") or "auto"}

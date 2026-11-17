@@ -195,6 +195,8 @@ def test_a_request_that_makes_a_part_and_then_edits_it_runs_in_order(
     assert 0 < flute["pan"] <= 0.6 and flute["effects"]["reverb"]["mix"] > 0
 
 
+# A lead take can be sung twice (retry on an unsung section or a sung introduction).
+@pytest.mark.timeout(900)
 def test_write_a_chorus_sing_it_add_harmonies_lower_the_vocal_and_export(
     piece: tuple[TestClient, Path],
 ) -> None:
@@ -211,7 +213,8 @@ def test_write_a_chorus_sing_it_add_harmonies_lower_the_vocal_and_export(
     kinds = [s["kind"] for s in steps]
     assert kinds[:3] == ["edit", "sing", "sing"] and "export" in kinds, answer["plan"]
     assert steps[1]["request"]["voice"] == "female" and steps[1]["accept"], answer["plan"]
-    assert steps[2]["request"]["vocal_kind"] == "backing", answer["plan"]
+    # ADR-0030: harmonies are written from the accepted lead (harmonizer), not sung by ACE-Step.
+    assert steps[2]["request"]["vocal_kind"] == "harmony", answer["plan"]
     assert any(s["deferred"] and s["deferred"]["track"] == "Lead vocal" for s in steps)
     run = execute(client, answer)
     view = client.get("/api/project", headers=AUTH).json()

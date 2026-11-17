@@ -52,6 +52,7 @@ def spec_of(score: dict[str, Any]) -> composer.Spec:
         seed=int(s["seed"]),
         variations=tuple((str(k), int(v)) for k, v in (s.get("variations") or {}).items()),
         roles=(roles.get("chords"), roles.get("theme"), roles.get("second")),
+        form=str(s.get("form") or "auto"),
     )
 
 
@@ -66,6 +67,7 @@ def spec_dict(spec: composer.Spec) -> dict[str, Any]:
         "instruments": list(spec.instruments),
         "seed": spec.seed,
         "variations": dict(spec.variations),
+        "form": spec.form,
     }
 
 

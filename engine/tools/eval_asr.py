@@ -203,6 +203,7 @@ class Stem:
     seed: int | None = None
     voice: str = ""
     kind: str = ""
+    bpm: float | None = None
 
 
 def _mono16(path: Path) -> np.ndarray:
@@ -219,7 +220,8 @@ def stems_from(spec: Path) -> list[Stem]:
         return [Stem(name=f"{spec.parent.parent.name}/{kind or 'vocal'}", wav=spec / "take.wav",
                      control=control if control.is_file() else None,
                      sections=comp["sections"], gated=True, seed=meta.get("seed"),
-                     voice=str(meta.get("voice", "")), kind=kind)]  # fmt: skip
+                     voice=str(meta.get("voice", "")), kind=kind,
+                     bpm=comp.get("bpm"))]  # fmt: skip
     report = json.loads((spec / "report.json").read_text("utf-8"))
     comp = report["composition"]
     lyrics = (spec / "lyrics.txt").read_text("utf-8")
@@ -237,7 +239,7 @@ def stems_from(spec: Path) -> list[Stem]:
         out.append(Stem(name=f"{spec.name}/{Path(run['file']).stem}", wav=spec / run["file"],
                         control=spec / "backing.wav", sections=sections,
                         gated=variant != "lead_nogate", seed=run["seed"], voice="female",
-                        kind=variant))  # fmt: skip
+                        kind=variant, bpm=comp.get("bpm")))  # fmt: skip
     return out
 
 
@@ -294,12 +296,17 @@ def placement(stem: Stem, audio: np.ndarray, whisper: Whisper) -> dict[str, Any]
     for t0, _t1, text in heard["segments"]:
         hyp += [(w, t0) for w in normalise(text)]
     ref: list[tuple[str, int]] = []
+    line_of: list[tuple[int, int]] = []  # (section, line) of every reference word
     for i, s in enumerate(stem.sections):
-        ref += [(w, i) for w in normalise(" ".join(s["lines"]))]
+        for k, line in enumerate(s["lines"]):
+            words = normalise(line)
+            ref += [(w, i) for w in words]
+            line_of += [(i, k)] * len(words)
     ops = align([w for w, _ in ref], [w for w, _ in hyp])
     ri = hi = 0
     inside = outside = 0
     first: dict[int, float] = {}
+    line_first: dict[tuple[int, int], float] = {}
     early: list[str] = []
     for kind, _r, _h in ops:
         if kind in ("ok", "sub"):
@@ -313,6 +320,9 @@ def placement(stem: Stem, audio: np.ndarray, whisper: Whisper) -> dict[str, Any]
                     early.append(f"{ref[ri][0]}@{t:.1f}s (in {sec['name']} "
                                  f"{sec['start_s']:.1f}-{sec['end_s']:.1f})")  # fmt: skip
                 first.setdefault(ref[ri][1], t)
+                # the line's first recognised word (only when it is the line's first word)
+                if ri == 0 or line_of[ri - 1] != line_of[ri]:
+                    line_first.setdefault(line_of[ri], t)
             ri += 1
             hi += 1
         elif kind == "del":
@@ -321,9 +331,24 @@ def placement(stem: Stem, audio: np.ndarray, whisper: Whisper) -> dict[str, Any]
             hi += 1
     delays = {stem.sections[i]["name"]: round(t - stem.sections[i]["start_s"], 2)
               for i, t in sorted(first.items())}  # fmt: skip
+    # Each line against its share of the section (n lines over the section: line k's slot
+    # starts k/n of the way in), in beats. Whisper's word times are good to ~0.1-0.5 s.
+    lines: list[dict[str, Any]] = []
+    if stem.bpm:
+        beat = 60.0 / float(stem.bpm)
+        for (i, k), t in sorted(line_first.items()):
+            s = stem.sections[i]
+            n = len(s["lines"])
+            slot = s["start_s"] + k * (s["end_s"] - s["start_s"]) / n
+            lines.append({"section": s["name"], "line": k + 1,
+                          "beats_from_slot": round((t - slot) / beat, 2)})  # fmt: skip
     return {"heard": heard["text"], "matched_inside_section": inside,
             "matched_outside_section": outside, "outside": early[:20],
-            "first_word_after_section_start_s": delays, "wall_s": heard["wall_s"],
+            "first_word_after_section_start_s": delays, "line_starts": lines,
+            "line_start_abs_beats_median": round(float(np.median(
+                [abs(x["beats_from_slot"]) for x in lines])), 2) if lines else None,
+            "lines_found": f"{len(lines)}/{len(line_of and set(line_of))}",
+            "wall_s": heard["wall_s"],
             "peak_mb": heard["peak_mb"]}  # fmt: skip
 
 

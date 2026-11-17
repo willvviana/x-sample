@@ -132,6 +132,10 @@ class Spec:
     # (chords, theme, second) fixed by an earlier version of the piece, so that adding or
     # replacing an instrument does not hand the melody to another one.
     roles: tuple[str | None, str | None, str | None] | None = None
+    # "auto": the instrumental forms (FORMS, four-bar units). "song": introduction, verse,
+    # chorus and ending in two-bar steps (SONG_FORMS), so that a slow vocal piece of under a
+    # minute still has a verse and a chorus (at 76 bpm FORMS gives it a verse only).
+    form: str = "auto"
 
     def variation(self, slug: str | None) -> int:
         return dict(self.variations).get(slug or "", 0)
@@ -148,6 +152,8 @@ class Spec:
         unknown = [i for i in self.instruments if i not in INSTRUMENTS]
         if unknown or not self.instruments or len(set(self.instruments)) != len(self.instruments):
             raise CompositionError("Choose instruments from: " + ", ".join(INSTRUMENTS))
+        if self.form not in ("auto", "song"):
+            raise CompositionError(f"Unknown form '{self.form}'")
         if self.roles is not None and any(
             r is not None and r not in self.instruments for r in self.roles
         ):
@@ -247,10 +253,38 @@ def bar_count(spec: Spec) -> int:
     return 4 * max(2, round((free - 0.37 * bar) / bar / 4))  # 0.37 bars: the ritardando
 
 
+# (intro, verse, chorus, ending) bars, in the order they are preferred when equally close to
+# the asked length: verse and chorus of the same size first, then the longer introduction
+# (Phase 4B: over a two-bar introduction ACE-Step began the verse inside it in most takes).
+SONG_FORMS: tuple[tuple[int, int, int, int], ...] = (
+    (4, 8, 8, 4),
+    (4, 8, 8, 2),
+    (2, 8, 8, 4),
+    (2, 8, 8, 2),
+    (4, 4, 8, 2),
+    (4, 4, 4, 4),
+    (4, 4, 4, 2),
+    (2, 4, 4, 4),
+    (2, 4, 4, 2),
+)
+
+
+def song_layout(spec: Spec) -> list[tuple[str, int]]:
+    """The song form whose length (with the ritardando and the final chord) is closest to the
+    asked one."""
+    bar = 240.0 / spec.bpm
+    free = spec.duration_s - OFFSET - tail_seconds(spec.duration_s) - 0.37 * bar
+    best = min(SONG_FORMS, key=lambda f: abs(sum(f) * bar - free))
+    intro, verse, chorus, ending = best
+    return [("intro", intro), ("theme", verse), ("peak", chorus), ("outro", ending)]
+
+
 def plan(spec: Spec) -> list[Section]:
     bars = bar_count(spec)
-    if bars < 8:
-        layout: list[tuple[str, int]] = [("theme", bars)]
+    if spec.form == "song":
+        layout: list[tuple[str, int]] = song_layout(spec)
+    elif bars < 8:
+        layout = [("theme", bars)]
     else:
         units = bars // 4
         text = FORMS[min(units, 13)].split()
@@ -533,6 +567,9 @@ class Composer:
         for index, s in enumerate(self.sections):
             nxt = self.sections[index + 1] if index + 1 < len(self.sections) else None
             role = s.role
+            if self.spec.form == "song" and role in ("intro", "theme", "peak"):
+                self._song_section(s)
+                continue
             if theme is not None:
                 if role in ("theme", "counter", "resolution"):
                     velocity = {"theme": 86.0, "counter": 88.0, "resolution": 80.0}[role]
@@ -579,6 +616,32 @@ class Composer:
                 s = last[-1]
                 line = self.line_variation if s.role == "variation" else self.line_theme
                 self._play("flute", s, line, 74)
+
+    def _song_section(self, s: Section) -> None:
+        """Song form: the verse and the chorus leave the melody to the singer. Two melodies at
+        once (the composer's theme and the voice) do not fit, so the theme is heard in the
+        introduction and the ending only; under the voice the second instrument holds soft
+        chord tones (one per bar, moving as little as possible) below the voice's register."""
+        if s.role == "intro":
+            if self.theme is not None:
+                self._play(self.theme, s, self.line_theme, 74)
+            return
+        if self.second is None:
+            return
+        part = self.parts[self.second]
+        low, high = self.top - 12 + OCTAVE.get(self.second, 0), self.top - 4
+        previous = (low + high) // 2
+        velocity = 54.0 if s.role == "theme" else 62.0
+        for i, entry in enumerate(s.harmony):
+            tones = melody_tones(self.spec.tonic, chord_at(entry, 1))
+            choices = [p for p in range(low, high + 1) if p % 12 in tones] or [previous]
+            pitch = min(choices, key=lambda p: (abs(p - previous), p))
+            ab = at(s.first + i)
+            if self.second in SUSTAINED:
+                part.sing(ab, 4.0, pitch, velocity)
+            else:
+                part.add(ab, 4.0, pitch, velocity)
+            previous = pitch
 
     def _pickup(self, slug: str, section: Section) -> None:
         """Two notes at the end of the introduction that lead into the theme's first note."""
@@ -976,6 +1039,12 @@ class Composer:
             decisions.append("The last three bars slow down into a held final chord.")
         if silent:
             decisions.append("No part was written for: " + ", ".join(silent) + ".")
+        if spec.form == "song":
+            decisions.append(
+                "Song form: the theme is played in the introduction and the ending; in the verse "
+                "and the chorus the melody is left to the singer and the second instrument holds "
+                "soft chord tones under the voice."
+            )
         return {
             "title": spec.title, "bpm": spec.bpm, "meter": "4/4", "key": key, "style": spec.style,
             "seed": spec.seed, "bars": self.bars + 1, "total_s": round(self.end, 3),

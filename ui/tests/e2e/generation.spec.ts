@@ -334,3 +334,29 @@ test("Create reads the brief, and a composition take becomes separate tracks in 
   await page.getByTestId("create-clear").click();
   expect(consoleErrors, consoleErrors.join(" | ")).toEqual([]);
 });
+
+test("Create offers an optional worship songwriting direction from the engine's list", async ({
+  page,
+  consoleErrors,
+}) => {
+  await projectWithTone(page, `Worship ${String(Date.now())}`);
+  await page.getByTestId("tab-create").click();
+  await page.getByTestId("create-vocals").selectOption("lead");
+  const direction = page.getByTestId("create-direction");
+  await expect(direction).toHaveValue("none");
+  await expect(page.getByTestId("create-worship")).toHaveCount(0);
+  await direction.selectOption("worship");
+  const style = page.getByTestId("create-worship-style");
+  await expect(style.locator("option")).toHaveCount(7);
+  await expect(style.locator("option", { hasText: "Christian R&B" })).toHaveCount(1);
+  await style.selectOption("christian_rnb");
+  await expect(page.getByTestId("create-passage")).toHaveValue("Psalm 23");
+  await expect(page.locator("#create-passages option")).toHaveCount(6);
+  await expect(page.getByTestId("create-worship")).toContainText("no Bible translation is");
+  // No language model in the e2e engine: writing lyrics is not offered.
+  await expect(page.getByTestId("create-write-lyrics")).toBeDisabled();
+  // Back to no direction: the extra fields go away; other genres stay as they were.
+  await direction.selectOption("none");
+  await expect(page.getByTestId("create-worship")).toHaveCount(0);
+  expect(consoleErrors).toEqual([]);
+});

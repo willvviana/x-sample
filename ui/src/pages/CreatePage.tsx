@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
-import type { BriefReading, EngineClient, GenerationJob, ProjectView } from "../api/client";
+import type {
+  BriefReading,
+  EngineClient,
+  GenerationJob,
+  ProjectView,
+  SongwritingOptions,
+} from "../api/client";
 import { capability } from "../generation/capability";
 import { fidelityEffect, useFidelity } from "../generation/fidelity";
 import { TakeList } from "../generation/TakeList";
@@ -28,6 +34,14 @@ interface Brief {
   instruments: string[];
   vocals: "none" | "lead" | "lead and backing";
   lyrics: string;
+  /** Optional songwriting direction for the lyrics (engine: generation/songwriting.py). */
+  direction: "none" | "worship";
+  worshipStyle: string;
+  passage: string;
+  theme: string;
+  vocalStyle: string;
+  /** Structured Composition in song form: introduction, verse, chorus, ending. */
+  songForm: boolean;
 }
 
 const EMPTY: Brief = {
@@ -42,6 +56,12 @@ const EMPTY: Brief = {
   instruments: [],
   vocals: "none",
   lyrics: "",
+  direction: "none",
+  worshipStyle: "worship",
+  passage: "Psalm 23",
+  theme: "",
+  vocalStyle: "",
+  songForm: false,
 };
 const BRIEF_KEY = "xsample.create.brief";
 /** `composer` is the instrument's name in Structured Composition; without one only ACE-Step. */
@@ -96,6 +116,7 @@ function briefPrompt(brief: Brief): string {
   if (brief.key.trim()) parts.push(`in ${brief.key.trim()}`);
   if (brief.vocals === "lead") parts.push("lead vocal");
   if (brief.vocals === "lead and backing") parts.push("lead vocal with backing vocal harmonies");
+  if (brief.direction === "worship") parts.push("Christian worship");
   return parts.filter(Boolean).join(", ");
 }
 
@@ -113,6 +134,8 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
   const [lyricsJob, setLyricsJob] = useState<GenerationJob>();
+  const [lyricsNote, setLyricsNote] = useState<string>();
+  const [songwriting, setSongwriting] = useState<SongwritingOptions>();
   const [reading, setReading] = useState<BriefReading>();
   const loadCaps = useCallback(() => client.generationCapabilities(), [client]);
   const caps = usePolling(loadCaps, 20000).data;
@@ -143,8 +166,13 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
         .generationJob(lyricsJob.id)
         .then((job) => {
           setLyricsJob(job);
-          const text = (job.lyrics as { lyrics?: string } | null | undefined)?.lyrics;
-          if (job.state === "succeeded" && text) setBrief((b) => ({ ...b, lyrics: text }));
+          const result = job.lyrics as
+            { lyrics?: string; provenance?: { note?: string } } | null | undefined;
+          const text = result?.lyrics;
+          if (job.state === "succeeded" && text) {
+            setBrief((b) => ({ ...b, lyrics: text }));
+            setLyricsNote(result.provenance?.note);
+          }
         })
         .catch(() => {
           setLyricsJob(undefined);
@@ -244,6 +272,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             key: brief.key.trim() || null,
             duration_s: seconds,
             instruments: ids.length > 0 ? ids : null,
+            form: brief.songForm ? "song" : "auto",
           });
         }
         return client.startGeneration({
@@ -341,6 +370,19 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               />
             </label>
           </div>
+          {composer && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={brief.songForm}
+                onChange={(e) => {
+                  set("songForm", e.target.checked);
+                }}
+                data-testid="create-song-form"
+              />
+              Song form: introduction, verse, chorus and ending (to sing over later)
+            </label>
+          )}
           <div className="field-pair">
             <label>
               Genre
@@ -455,6 +497,89 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
           {brief.vocals !== "none" && (
             <>
               <label>
+                Songwriting direction (optional)
+                <select
+                  value={brief.direction}
+                  onChange={(e) => {
+                    set("direction", e.target.value as Brief["direction"]);
+                    if (e.target.value === "worship" && !songwriting) {
+                      client.songwritingOptions().then(setSongwriting, fail);
+                    }
+                  }}
+                  data-testid="create-direction"
+                >
+                  <option value="none">None</option>
+                  <option value="worship">Christian / Worship / Psalm-inspired</option>
+                </select>
+              </label>
+              {brief.direction === "worship" && (
+                <div className="stack" data-testid="create-worship">
+                  <label>
+                    Style
+                    <select
+                      value={brief.worshipStyle}
+                      onChange={(e) => {
+                        set("worshipStyle", e.target.value);
+                      }}
+                      data-testid="create-worship-style"
+                    >
+                      {Object.entries(songwriting?.worship_styles ?? { worship: "Worship" }).map(
+                        ([id, label]) => (
+                          <option key={id} value={id}>
+                            {label}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                  <label>
+                    Book or psalm
+                    <input
+                      list="create-passages"
+                      value={brief.passage}
+                      maxLength={80}
+                      onChange={(e) => {
+                        set("passage", e.target.value);
+                      }}
+                      data-testid="create-passage"
+                    />
+                    <datalist id="create-passages">
+                      {Object.entries(songwriting?.passages ?? {}).map(([name, theme]) => (
+                        <option key={name} value={name}>
+                          {theme}
+                        </option>
+                      ))}
+                    </datalist>
+                  </label>
+                  <label>
+                    Theme
+                    <input
+                      value={brief.theme}
+                      maxLength={300}
+                      placeholder="trust in God's guidance"
+                      onChange={(e) => {
+                        set("theme", e.target.value);
+                      }}
+                    />
+                  </label>
+                  <label>
+                    Vocal style
+                    <input
+                      value={brief.vocalStyle}
+                      maxLength={120}
+                      placeholder="natural, expressive, clearly articulated"
+                      onChange={(e) => {
+                        set("vocalStyle", e.target.value);
+                      }}
+                    />
+                  </label>
+                  <p className="muted small">
+                    Lyrics are written new, inspired by the passage; no Bible translation is quoted.
+                    Lines that use well-known Scripture wording are listed after writing.
+                  </p>
+                </div>
+              )}
+              <label>
                 Lyrics
                 <textarea
                   rows={6}
@@ -477,7 +602,24 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                     (lyricsJob !== undefined && ACTIVE.has(lyricsJob.state))
                   }
                   onClick={() => {
-                    client.writeLyrics(prompt).then(setLyricsJob, fail);
+                    setLyricsNote(undefined);
+                    client
+                      .writeLyrics(
+                        prompt,
+                        "en",
+                        brief.direction === "worship"
+                          ? {
+                              direction: "worship",
+                              worship_style: brief.worshipStyle,
+                              passage: brief.passage,
+                              theme: brief.theme,
+                              mood: brief.mood,
+                              vocal_style: brief.vocalStyle,
+                              instruments: brief.instruments.join(", ").toLowerCase(),
+                            }
+                          : undefined,
+                      )
+                      .then(setLyricsJob, fail);
                   }}
                   data-testid="create-write-lyrics"
                 >
@@ -487,6 +629,11 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                   <span className="muted small">{lyricsJob.message ?? "Writing lyrics…"}</span>
                 )}
               </div>
+              {lyricsNote && (
+                <p className="muted small" data-testid="create-lyrics-provenance">
+                  {lyricsNote}
+                </p>
+              )}
             </>
           )}
           {usableReference && !composer && (
