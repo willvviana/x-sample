@@ -113,7 +113,9 @@ def sing(run: Run, body: dict[str, Any]) -> dict[str, Any]:
 def takes(run: Run, args: argparse.Namespace, log: dict[str, Any]) -> None:
     project = run.call("POST", "/projects", json={"name": args.title, "sample_rate": 48000})
     log["project"] = project["path"]
-    composition = V4_COMPOSITION if args.variant == "v4" else COMPOSITION
+    composition = {"v4": V4_COMPOSITION, "benchmark": BENCH_COMPOSITION}.get(
+        args.variant, COMPOSITION
+    )
     job = run.call("POST", "/project/compositions", json={**composition, "title": args.title})
     done = run.wait_job(job["id"], "/generation/jobs/{}")
     if done["state"] != "succeeded":
@@ -220,6 +222,90 @@ def finish(run: Run, args: argparse.Namespace, log: dict[str, Any]) -> None:
     )
 
 
+BENCH_COMPOSITION = {
+    "description": "acoustic Christian worship, expressive piano and natural violin, intimate, "
+    "hopeful",
+    "style": "ballad",
+    "bpm": 70,
+    "key": "D major",
+    "duration_s": 40,
+    "instruments": ["piano", "violin"],
+    "seed": 51,
+    "form": "song",
+    "performance": "phrased",
+}
+
+
+def _matched(src: Path, dst: Path, target: float = -23.0) -> dict[str, Any]:
+    """A copy at `target` LUFS (gain only), so comparisons are not won by loudness."""
+    import subprocess
+
+    from xsample.audio.ffmpeg import find_tool
+
+    loud = mastering.loudness(src)["integrated_lufs"] or target
+    subprocess.run(
+        [find_tool("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", str(src),
+         "-af", f"volume={target - loud:.2f}dB", "-c:a", "pcm_s24le", str(dst)],
+        check=True,
+    )  # fmt: skip
+    return mastering.analyze(dst)
+
+
+def finish_benchmark(run: Run, args: argparse.Namespace, log: dict[str, Any]) -> None:
+    """Phase 5 benchmark with installed resources only: the current-engine column of the
+    comparison (SoundFont piano and violin played by the performance layer, ACE-Step lead).
+    Candidate engines fill the other column after approval."""
+    run.call("POST", "/projects/open", json={"path": log["project"]})
+    root = Path(log["project"])
+    if not any(t["name"] == "Lead vocal" for t in run.call("GET", "/project")["tracks"]):
+        run.accept({"id": args.lead, "title": "Lead vocal"})
+    listening = args.out / "listening"
+    listening.mkdir(parents=True, exist_ok=True)
+    lead = _track(run, "Lead vocal")
+    run.call("PATCH", f"/project/tracks/{lead['id']}",
+             json={"gain": round(10 ** (args.lead_gain_db / 20), 3), "effects": WET})  # fmt: skip
+    band = {"Piano", "Violin"}
+    exported: dict[str, Path] = {}
+    _solo(run, {"Piano"})
+    exported["piano"] = _export(run, "piano")
+    _solo(run, {"Violin"})
+    exported["violin"] = _export(run, "violin")
+    _solo(run, {"Lead vocal"})
+    exported["lead"] = _export(run, "lead")
+    _solo(run, band)
+    exported["band"] = _export(run, "instrumental")
+    _solo(run, band | {"Lead vocal"})
+    exported["mix"] = _export(run, "lead and accompaniment")
+    exported["master"] = _export(run, "final mastered", master=-14.0)
+    run.call("POST", "/project/save")
+    shutil.copyfile(
+        root / "generated" / args.lead / "raw.wav", listening / "05b raw ACE-Step lead.wav"
+    )
+    log["files"] = {
+        "01 current SoundFont piano (-23 LUFS).wav": _matched(
+            exported["piano"], listening / "01 current SoundFont piano (-23 LUFS).wav"
+        ),
+        "03 current SoundFont violin (-23 LUFS).wav": _matched(
+            exported["violin"], listening / "03 current SoundFont violin (-23 LUFS).wav"
+        ),
+        "05 current ACE-Step lead vocal (-23 LUFS).wav": _matched(
+            exported["lead"], listening / "05 current ACE-Step lead vocal (-23 LUFS).wav"
+        ),
+    }
+    mixes = (("07 instrumental-only mix", "band"), ("08 lead vocal with accompaniment", "mix"),
+             ("09 final mastered preview (-14 LUFS)", "master"))  # fmt: skip
+    for name, key in mixes:
+        dst = listening / f"{name}.wav"
+        shutil.copyfile(exported[key], dst)
+        log["files"][dst.name] = mastering.analyze(dst)
+    for name, m in log["files"].items():
+        print(name, json.dumps(m["loudness"]))
+    lyrics = run.call("GET", "/project")["lyrics"]
+    (listening / "10 lyrics.txt").write_text(
+        lyrics + 2 * chr(10) + json.dumps(songwriting.scripture_check(lyrics), indent=1), "utf-8"
+    )
+
+
 def finish_v4(run: Run, args: argparse.Namespace, log: dict[str, Any]) -> None:
     """Solo lead (harmonies are not made: the method the owner heard as artificial has not
     changed), drums made subtle, the lead ridden by the vocal job, mastered to -14 LUFS."""
@@ -276,7 +362,7 @@ def main() -> None:
     ap.add_argument("--lyrics", type=Path)
     ap.add_argument("--seeds", default="401,402,403,404")
     ap.add_argument("--lead")
-    ap.add_argument("--variant", choices=("v3", "v4"), default="v3")
+    ap.add_argument("--variant", choices=("v3", "v4", "benchmark"), default="v3")
     ap.add_argument("--lead-gain-db", type=float, default=0.0)
     ap.add_argument("--port", type=int, default=8772)
     args = ap.parse_args()
@@ -290,7 +376,8 @@ def main() -> None:
         if args.phase == "takes":
             takes(run, args, log)
         else:
-            (finish_v4 if args.variant == "v4" else finish)(run, args, log)
+            finisher = {"v4": finish_v4, "benchmark": finish_benchmark}.get(args.variant, finish)
+            finisher(run, args, log)
     finally:
         log.setdefault("steps", []).extend(run.steps)
         log_path.write_text(json.dumps(log, indent=1, default=str), "utf-8")

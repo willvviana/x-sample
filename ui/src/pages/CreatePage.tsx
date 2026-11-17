@@ -42,6 +42,9 @@ interface Brief {
   vocalStyle: string;
   /** Structured Composition in song form: introduction, verse, chorus, ending. */
   songForm: boolean;
+  /** Played by phrase (engine: generation/performance.py, ADR-0032) instead of the composer's
+   * own seeded variation. */
+  phrased: boolean;
 }
 
 const EMPTY: Brief = {
@@ -62,6 +65,7 @@ const EMPTY: Brief = {
   theme: "",
   vocalStyle: "",
   songForm: false,
+  phrased: false,
 };
 const BRIEF_KEY = "xsample.create.brief";
 /** `composer` is the instrument's name in Structured Composition; without one only ACE-Step. */
@@ -273,6 +277,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             duration_s: seconds,
             instruments: ids.length > 0 ? ids : null,
             form: brief.songForm ? "song" : "auto",
+            performance: brief.phrased ? "phrased" : "composer",
           });
         }
         return client.startGeneration({
@@ -381,6 +386,20 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                 data-testid="create-song-form"
               />
               Song form: introduction, verse, chorus and ending (to sing over later)
+            </label>
+          )}
+          {composer && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={brief.phrased}
+                onChange={(e) => {
+                  set("phrased", e.target.checked);
+                }}
+                data-testid="create-phrased"
+              />
+              Play by phrase: dynamics, rubato, pedalling and vibrato follow the phrases (by rule,
+              not random)
             </label>
           )}
           <div className="field-pair">

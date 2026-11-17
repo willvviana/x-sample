@@ -104,6 +104,10 @@ class CompositionRequest(_Req):
     # "song": introduction, verse, chorus and ending (for sung pieces); "auto": the
     # instrumental forms.
     form: Literal["auto", "song"] = "auto"
+    # "composer": the composer's own playing (as before). "phrased": the performance layer
+    # (ADR-0032) plays the written score by phrase: dynamics, voicing, rubato, pedalling,
+    # legato and vibrato by rule, nothing random.
+    performance: Literal["composer", "phrased"] = "composer"
 
 
 class RevisionRequest(_Req):
@@ -709,6 +713,7 @@ def build_generation_router(state: EngineState) -> APIRouter:
             "instruments": list(spec.instruments),
             "seed": spec.seed,
             "form": spec.form,
+            "performance": req.performance,
         }
         try:
             job = state.jobs.submit("compose_music", params)

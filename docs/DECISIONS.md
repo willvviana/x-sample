@@ -399,6 +399,14 @@ Template:
 - Rejected: matching the references' spectrum (they are mostly electronic/instrumental: the tagger detects singing in none; their bass/treble balance is genre, not a target); raising the limiter budget to reach -14 LUFS (the peaks come from the arrangement; limiting them harder squashes the piano attacks); compressing the piano (it lowered loudness and peaks together: PLR unchanged); a new harmony approach (no candidate passes the "second singer" test without a new model).
 - Consequences: a song's lead now follows the arrangement's loudness; whether -1.5 LU is the right balance for worship is the owner's call (one track-gain change). Harmonies derived from the lead are measured to move in lockstep with it (amplitude envelope correlation 0.96, onsets at 0 ms lag, interval steady within 13 cents), which is why they read as a double; independent harmonies need another singer model (assessment in docs/V030.md).
 
+## ADR-0032 — Performance layer separate from the score; sample and singer upgrades only after approval
+- Status: Accepted for the performance layer (owner's Phase 5 brief, 2026-11-17); resources proposed, not installed.
+- Date: 2026-11-17
+- Context: the owner hears MIDI-demo instruments and a synthetic vocal. The audit (docs/V030.md Phase 5) found two separate causes: the sample set (GeneralUser GS piano and violin each have one velocity layer and short looped recordings, no articulations) and the playing (the composer's timing and velocity variation is seeded noise, uncorrelated with the phrase).
+- Decision: (1) The composer records the written score in beats per part (`part["score"]`) without changing what it plays. (2) `generation/performance.py` plays a score by rule, with no randomness: phrase dynamics, metric weight, voicing, rubato returning to the beat at each phrase, chord roll, legato pedalling on bass changes, slurs and new bows, detached short notes, phrase endings, CC11 swells and late vibrato, room for the vocal register in sung sections. Opt-in per composition (`performance: "phrased"`); the default and every existing project are unchanged. (3) Better samples and a score-driven singer are proposed (sfizz + Salamander Grand Piano, VSCO 2 CE violin, DiffSinger) and installed only after the owner's approval, each licence verified from its official source; ACE-Step stays available.
+- Rejected: more random humanisation (it is the problem); EQ, reverb or mastering to hide the samples; regenerating more ACE-Step takes; any DiffSinger voicebank whose official licence has not been read.
+- Consequences: performance changes are testable and repeatable; the remaining realism gap is the renderer's, measured and documented. Drums keep the composer's playing.
+
 ## Backlog (decisions not yet made)
 - Desktop packaging: Tauri vs Electron vs browser-only.
 - Specific models per feature (separation, transcription, voice conversion, generation) and their licenses.

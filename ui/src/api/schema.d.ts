@@ -2121,6 +2121,12 @@ export interface components {
        * @enum {string}
        */
       form: "auto" | "song";
+      /**
+       * Performance
+       * @default composer
+       * @enum {string}
+       */
+      performance: "composer" | "phrased";
     };
     /** Compressor */
     Compressor: {

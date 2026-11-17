@@ -179,12 +179,17 @@ class Part:
     swing8: float = 0.0  # how late (in beats) an off-beat eighth is played
     notes: list[Note] = field(default_factory=list)
     controls: list[Control] = field(default_factory=list)
+    # The written score, before any timing or velocity variation: [beat, beats, pitch,
+    # velocity], beat 0 = bar 1. The performance layer (performance.py, ADR-0032) plays from it.
+    score: list[list[float]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.rng = random.Random(self.seed)  # noqa: S311 - musical variation, not security
 
     def add(self, ab: float, beats: float, pitch: int, velocity: float, jitter: float = 0.008,
             overlap: float = -0.01, late: float = 0.0) -> None:  # fmt: skip
+        self.score.append([round(ab, 4), round(beats, 4), max(0, min(127, pitch)),
+                           round(max(1.0, min(127.0, velocity)), 1)])  # fmt: skip
         if abs(ab * 2 - round(ab * 2)) < 1e-6 and round(ab * 2) % 2 == 1:
             late += self.swing8 * self.clock.beat
         start = max(0.0, self.clock.tm(ab) + late + self.rng.uniform(-jitter, jitter))
@@ -1011,6 +1016,7 @@ class Composer:
             parts.append({
                 "name": info["label"], "slug": slug, "program": program, "channel": part.channel,
                 "notes": sorted(part.notes, key=lambda n: n.start), "controls": controls,
+                "score": sorted(part.score),
                 "target_lufs": lufs, "highpass_hz": int(info["hp"]), "pan": int(info["pan"]),
                 "reverb_send": int(info["reverb"]),
             })  # fmt: skip

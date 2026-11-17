@@ -235,6 +235,7 @@ class ComposeParams(_Params):
     instruments: list[str] = Field(min_length=1, max_length=9)
     seed: int = Field(ge=0, le=2**31 - 1)
     form: Literal["auto", "song"] = "auto"
+    performance: Literal["composer", "phrased"] = "composer"
     sample_rate: int = Field(ge=8000, le=192000)
 
 

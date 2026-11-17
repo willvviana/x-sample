@@ -55,6 +55,38 @@ def spec_from(params: dict[str, Any]) -> composer.Spec:
     )
 
 
+def apply_performance(score: dict[str, Any], settings: Any = None, sung: bool = False) -> None:
+    """Replace each part's playing with the performance layer's (ADR-0032). The written score
+    (`part["score"]`) is kept; the composer's set-up controllers (volume, pan, reverb send)
+    are kept, its timing, velocity and expression variation are not. Drums keep the composer's
+    own playing (the layer has no drum rules)."""
+    from xsample.generation import performance
+
+    firsts = [int(s["first_bar"]) for s in score["sections"]]
+    if settings is None:
+        # Song form: the verse and the chorus are where the singer will be; the accompaniment
+        # leaves the vocal register room there.
+        spans = tuple(
+            (float(s["start_s"]), float(s["end_s"]))
+            for s in score["sections"]
+            if sung and s["role"] in ("theme", "peak")
+        )
+        settings = performance.Settings(vocal_spans=spans)
+    for part in score["parts"]:
+        if part["slug"] == "drums" or not part.get("score"):
+            continue
+        setup = [c for c in part["controls"] if c.time <= 0.0 and c.controller in (7, 10, 91, 93)]
+        end = [c for c in part["controls"] if c.controller == 7 and c.time > 0.0]
+        notes, controls = performance.perform(part, score["bar_starts_s"], float(score["bpm"]),
+                                              firsts, settings)  # fmt: skip
+        part["notes"] = notes
+        part["controls"] = [*setup, *controls, *end]
+    score.setdefault("decisions", []).append(
+        "Played by the performance layer: dynamics, voicing, rubato and pedalling follow the "
+        "phrases, by rule (no random variation)."
+    )
+
+
 def run_composition(
     params: dict[str, Any], progress: Progress, cancelled: Callable[[], bool]
 ) -> dict[str, Any]:
@@ -187,6 +219,8 @@ def _run(
     spec = spec_from(params)
     progress(0.02, "Writing the score")
     score = composer.compose(spec)
+    if params.get("performance") == "phrased":
+        apply_performance(score, sung=spec.form == "song")
     runtime.verify_file(paths.soundfont, runtime.SOUNDFONT_PINNED, check)
     frames = round(score["total_s"] * rate)
     playing = [p for p in score["parts"] if p["notes"]]
