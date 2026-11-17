@@ -21,10 +21,10 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from xsample.audio import mastering
+from xsample.audio import effects, mastering
 from xsample.audio.errors import AudioError, Cancelled
 from xsample.audio.ffmpeg import find_tool
-from xsample.generation import composer, midi, post, runtime
+from xsample.generation import composer, instruments, midi, post, runtime
 from xsample.generation.job import TAKE_AUDIO, TAKE_META, cleanup, take_dir
 from xsample.generation.proc import ChildCancelled, ChildFailed, run_child
 
@@ -37,6 +37,8 @@ HEADROOM_DBFS = -3.0  # sample peak of the mix of all parts
 TIMING_KEY = "composer:cpu"
 SCORE = "score.json"
 BLOCK = 1 << 16
+RING_OUT_S = 3.0
+FADE_S = 1.5
 
 Progress = Callable[[float, str], None]
 
@@ -118,23 +120,55 @@ def render_part(
     midi_path: Path,
     work: Path,
     cancelled: Callable[[], bool],
+    renderer: str = "soundfont",
 ) -> tuple[Path, float]:
-    """One instrument: MIDI, FluidSynth, high-pass. Returns the file and the gain to its level."""
+    """One instrument: MIDI, a renderer, high-pass. Returns the file and the gain to its level.
+
+    `soundfont`: FluidSynth with its own reverb (as before). `salamander`: sfizz renders the
+    piano dry and `room` adds X-Sample's deterministic reverb (effects.py) for the part's
+    reverb send, since sfizz has no send reverb (ADR-0033)."""
     slug = part["slug"]
     programs = {} if part["channel"] == midi.DRUM_CHANNEL else {part["channel"]: part["program"]}
-    midi.write_midi(midi_path, part["notes"], programs, part["controls"])
-    options = ["-o", "synth.chorus.active=0", "-o", "synth.reverb.active=1"]
-    for key, value in score["reverb"].items():
-        options += ["-o", f"synth.reverb.{key}={value}"]
+    controls = list(part["controls"])
+    if renderer == "salamander":
+        # sfizz stops at the MIDI file's end; FluidSynth renders on until the voices die out.
+        # A late no-op event gives sfizz the same ring-out (the mix is cut at the piece's end).
+        last = max([c.time for c in controls] + [x.start + x.duration for x in part["notes"]])
+        controls.append(midi.Control(last + RING_OUT_S, 7, 100, part["channel"]))
+    midi.write_midi(midi_path, part["notes"], programs, controls)
     raw, filtered = work / f"{slug}.raw.wav", work / f"{slug}.hp.wav"
-    run_child(
-        [paths.fluidsynth, "-n", "-i", "-q", "-F", raw, "-T", "wav", "-O", "float",
-         "-r", str(rate), "-g", "0.6", *options, paths.soundfont, midi_path],
-        cwd=work, cancelled=cancelled,
-    )  # fmt: skip
+    if renderer == "salamander":
+        ipaths = instruments.InstrumentPaths(paths.data_dir)
+        dry = work / f"{slug}.dry.wav"
+        run_child(
+            [ipaths.sfizz_render, "--sfz", ipaths.salamander_sfz, "--midi", midi_path,
+             "--wav", dry, "-s", str(rate), "--use-eot"],
+            cwd=work, cancelled=cancelled,
+        )  # fmt: skip
+        reverb = score["reverb"]
+        room(dry, raw, rate, float(reverb["room-size"]), sfizz_reverb_mix(part, reverb))
+        dry.unlink(missing_ok=True)
+    elif renderer == "soundfont":
+        options = ["-o", "synth.chorus.active=0", "-o", "synth.reverb.active=1"]
+        for key, value in score["reverb"].items():
+            options += ["-o", f"synth.reverb.{key}={value}"]
+        run_child(
+            [paths.fluidsynth, "-n", "-i", "-q", "-F", raw, "-T", "wav", "-O", "float",
+             "-r", str(rate), "-g", "0.6", *options, paths.soundfont, midi_path],
+            cwd=work, cancelled=cancelled,
+        )  # fmt: skip
+    else:
+        raise AudioError(f"Unknown instrument renderer '{renderer}'")
+    chain = f"highpass=f={part['highpass_hz']}:poles=2"
+    if renderer == "salamander":
+        # A sampled piano rings far longer than the SoundFont's short looped notes; the piece
+        # is cut at its end, so the ring is faded out over the held final chord's last moments
+        # instead of being cut off.
+        end = float(score["total_s"])
+        chain += f",afade=t=out:st={max(0.0, end - FADE_S):.3f}:d={FADE_S}"
     run_child(
         [find_tool("ffmpeg"), "-nostdin", "-v", "error", "-y", "-i", raw, "-ac", "2",
-         "-af", f"highpass=f={part['highpass_hz']}:poles=2", "-c:a", "pcm_f32le", filtered],
+         "-af", chain, "-c:a", "pcm_f32le", filtered],
         cwd=work, cancelled=cancelled,
     )  # fmt: skip
     raw.unlink(missing_ok=True)
@@ -142,6 +176,81 @@ def render_part(
     if loud is None or loud < -60:
         raise AudioError(f"The {part['name']} part rendered as silence")
     return filtered, float(part["target_lufs"]) - loud
+
+
+def pick_renderer(
+    part: dict[str, Any], score: dict[str, Any], paths: runtime.Paths, check: Callable[[], None]
+) -> str:
+    """The renderer wanted for this part if it is installed and verified, else `soundfont`;
+    a fallback is written into the score's decisions (never silent)."""
+    ipaths = instruments.InstrumentPaths(paths.data_dir)
+    wanted = score.get("renderers") or {}
+    renderer, why = instruments.choose(part["slug"], wanted, ipaths)
+    if renderer != "soundfont":
+        try:
+            instruments.verify(ipaths, renderer, check)
+        except (OSError, ValueError) as exc:
+            renderer, why = "soundfont", str(exc)
+    if why:
+        score.setdefault("decisions", []).append(
+            f"{part['name']}: rendered with the SoundFont instead of "
+            f"{wanted.get(part['slug'])} ({why})."
+        )
+    elif renderer == "salamander":
+        score.setdefault("decisions", []).append(
+            f"{part['name']}: Salamander Grand Piano V3 (sfizz {instruments.SFIZZ_VERSION}), "
+            "16 velocity layers with release and resonance samples; X-Sample's reverb."
+        )
+    return renderer
+
+
+def renderer_model(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Provenance of the optional renderers a take used (licence and attribution)."""
+    used = sorted({p.get("renderer", "soundfont") for p in parts} - {"soundfont"})
+    if "salamander" not in used:
+        return {}
+    return {
+        "instruments": {
+            "salamander": {
+                "sfizz": instruments.SFIZZ_VERSION,
+                "sfizz_license": instruments.SFIZZ_LICENSE,
+                "library": "Salamander Grand Piano V3 (SFZ, sfzinstruments "
+                + instruments.SALAMANDER_COMMIT[:7]
+                + ")",
+                "library_license": instruments.SALAMANDER_LICENSE,
+            }
+        }
+    }
+
+
+def sfizz_reverb_mix(part: dict[str, Any], reverb: dict[str, Any]) -> float:
+    """Wet level for a dry-rendered part: the part's send (CC91, 0-127) times the score's
+    reverb level, as FluidSynth scales its send."""
+    return round(float(reverb.get("level", 0.5)) * int(part.get("reverb_send", 40)) / 127, 3)
+
+
+def room(src: Path, dst: Path, rate: int, size: float, mix: float, seconds: float = 10.0) -> None:
+    """Dry + X-Sample's reverb, block by block (overlap-save with the kernel's length of
+    history), so memory does not grow with the piece. Writes 32-bit float."""
+    fx = {"reverb": {"size": size, "mix": mix}}
+    history = effects.history_frames(fx, rate)
+    with sf.SoundFile(src) as inp:
+        if inp.samplerate != rate:
+            raise AudioError(f"sfizz wrote {inp.samplerate} Hz instead of {rate} Hz")
+        channels = inp.channels
+        with sf.SoundFile(dst, "w", rate, 2, subtype="FLOAT") as out:
+            tail = np.zeros((0, 2), np.float32)
+            block = int(seconds * rate)
+            while True:
+                x = inp.read(block, dtype="float32", always_2d=True)
+                if len(x) == 0:
+                    break
+                if channels == 1:
+                    x = np.repeat(x, 2, axis=1)
+                context = np.vstack([tail, x[:, :2]])
+                wet = effects.reverberate(context, rate, fx["reverb"])[len(tail) :]
+                out.write(x[:, :2] + wet)
+                tail = context[-history:]
 
 
 def _blocks(files: list[Path], frames: int) -> Any:
@@ -221,6 +330,8 @@ def _run(
     score = composer.compose(spec)
     if params.get("performance") == "phrased":
         apply_performance(score, sung=spec.form == "song")
+    score["performance"] = params.get("performance") or "composer"
+    score["renderers"] = dict(params.get("renderers") or {})
     runtime.verify_file(paths.soundfont, runtime.SOUNDFONT_PINNED, check)
     frames = round(score["total_s"] * rate)
     playing = [p for p in score["parts"] if p["notes"]]
@@ -230,8 +341,16 @@ def _run(
     for index, part in enumerate(playing):
         check()
         progress(0.05 + 0.75 * index / len(playing), f"Rendering {part['name'].lower()}")
+        part["renderer"] = pick_renderer(part, score, paths, check)
         file, gain = render_part(
-            part, score, paths, rate, folder / "midi" / f"{part['slug']}.mid", work, cancelled
+            part,
+            score,
+            paths,
+            rate,
+            folder / "midi" / f"{part['slug']}.mid",
+            work,
+            cancelled,
+            part["renderer"],
         )
         files.append(file)
         gains.append(gain)
@@ -252,7 +371,7 @@ def _run(
             "program": part["program"], "gain_db": round(gain + trim_db, 2),
             "target_lufs": part["target_lufs"], "highpass_hz": part["highpass_hz"],
             "pan": part["pan"], "reverb_send": part["reverb_send"],
-            "measurements": post.measure(out),
+            "renderer": part["renderer"], "measurements": post.measure(out),
         })  # fmt: skip
     notes = list(score["decisions"])
     actual = score["total_s"]
@@ -298,6 +417,7 @@ def _run(
             "fluidsynth": runtime.FLUIDSYNTH_VERSION,
             "soundfont": runtime.SOUNDFONT,
             "license": f"FluidSynth LGPL-2.1; {runtime.SOUNDFONT_LICENSE}",
+            **renderer_model(playing),
         },
         "composition": {
             "bpm": score["bpm"],

@@ -45,6 +45,8 @@ interface Brief {
   /** Played by phrase (engine: generation/performance.py, ADR-0032) instead of the composer's
    * own seeded variation. */
   phrased: boolean;
+  /** Piano rendered by the optional Salamander Grand Piano (ADR-0033) when installed. */
+  sampledPiano: boolean;
 }
 
 const EMPTY: Brief = {
@@ -66,6 +68,7 @@ const EMPTY: Brief = {
   vocalStyle: "",
   songForm: false,
   phrased: false,
+  sampledPiano: false,
 };
 const BRIEF_KEY = "xsample.create.brief";
 /** `composer` is the instrument's name in Structured Composition; without one only ACE-Step. */
@@ -214,6 +217,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
   const composition = capability(caps, "composition");
   const lyricsCap = capability(caps, "lyrics");
   const canCompose = composition?.available === true;
+  const salamander = caps?.engines.find((e) => e.id === "salamander");
   const canGenerate = music?.available === true;
   const usableReference =
     reference && project?.id === reference.projectId ? reference.sourceId : undefined;
@@ -278,6 +282,8 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             instruments: ids.length > 0 ? ids : null,
             form: brief.songForm ? "song" : "auto",
             performance: brief.phrased ? "phrased" : "composer",
+            renderers:
+              brief.sampledPiano && salamander?.available === true ? { piano: "salamander" } : {},
           });
         }
         return client.startGeneration({
@@ -400,6 +406,20 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               />
               Play by phrase: dynamics, rubato, pedalling and vibrato follow the phrases (by rule,
               not random)
+            </label>
+          )}
+          {composer && salamander?.available === true && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={brief.sampledPiano}
+                onChange={(e) => {
+                  set("sampledPiano", e.target.checked);
+                }}
+                data-testid="create-sampled-piano"
+              />
+              Sampled piano: Salamander Grand Piano (16 velocity layers; CC-BY 3.0, credit Alexander
+              Holm when published)
             </label>
           )}
           <div className="field-pair">

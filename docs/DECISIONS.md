@@ -407,6 +407,14 @@ Template:
 - Rejected: more random humanisation (it is the problem); EQ, reverb or mastering to hide the samples; regenerating more ACE-Step takes; any DiffSinger voicebank whose official licence has not been read.
 - Consequences: performance changes are testable and repeatable; the remaining realism gap is the renderer's, measured and documented. Drums keep the composer's playing.
 
+## ADR-0033 — Optional sampled instruments: sfizz + Salamander Grand Piano behind a per-instrument renderer choice
+- Status: Accepted (owner's Phase 5B approval, 2026-11-17); implemented.
+- Date: 2026-11-17
+- Context: Phase 5 (ADR-0032) separated the playing from the samples; the piano's remaining limit is the SoundFont (one recording per key range, short loops). The owner approved one SFZ renderer and Salamander Grand Piano V3 (CC-BY 3.0), with the source, version, licence, size and checksum verified first.
+- Decision: (1) sfizz 1.2.3 (`sfizz_render`, BSD-2-Clause) and the sfzinstruments SFZ remap of Salamander Grand Piano V3 at a pinned commit, installed outside Git by `tools/install_instruments.py` from downloaded archives; binaries pinned by SHA-256, the library by the SHA-256 of a manifest of all its files, each checked against upstream's git blob id at install. (2) `generation/instruments.py`: renderers chosen per instrument (`renderers` on a composition, kept by revisions); FluidSynth + GeneralUser GS stays the default and the fallback; a missing or failing optional renderer is refused at the route or falls back in the worker with a decision note, never silently. (3) sfizz renders dry; X-Sample's deterministic reverb (effects.py) adds the room at the part's send, so the same room can be applied to both renderers for comparisons. (4) Takes record the renderer and the library's licence and attribution.
+- Rejected: the freepats.zenvoid.org archives (plain HTTP, no checksum; the GitHub commit gives per-file integrity); building sfizz from source (the release ships `sfizz_render`); hosting VST3 plugins now (backlog); making the library a dependency of composition.
+- Consequences: a composition can use a 16-layer sampled piano at about 13× real time and 0.4 GiB of RAM in the renderer (FluidSynth: 140×, 63 MiB). `sfizz_render` writes 16-bit WAV. Publishing a piece with this piano requires crediting Alexander Holm (CC-BY 3.0). Whether it sounds better is the owner's listening decision (docs/V030.md Phase 5B).
+
 ## Backlog (decisions not yet made)
 - Desktop packaging: Tauri vs Electron vs browser-only.
 - Specific models per feature (separation, transcription, voice conversion, generation) and their licenses.

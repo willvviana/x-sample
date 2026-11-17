@@ -140,6 +140,12 @@ docs/                       roadmap, plan, decisions, models, evaluation, migrat
   a scratch folder, never copied into a project, mixed into a song, uploaded or used for training.
   Comparisons are sidecars in `analysis/references/`; suggestions are ordinary undoable edits.
   A reference's vocal level is reported unavailable without its vocal stem, never estimated.
+- **Performance and instruments** (ADR-0032, ADR-0033): the performance layer plays the
+  written score by rule, never by random variation. Optional sampled instruments (sfizz +
+  Salamander Grand Piano) are installed only by `tools/install_instruments.py` from approved
+  archives, verified against the pins in `generation/instruments.py`, never required; a missing
+  one is refused or falls back to the SoundFont with a note. Publishing with Salamander needs
+  the CC-BY 3.0 credit to Alexander Holm.
 - **Recording** starts only from an explicit user action, and device listing opens no stream.
   WASAPI loopback entries must be the WASAPI host-API ones. Recordings never leave the machine
   (ADR-0010).

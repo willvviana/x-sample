@@ -197,6 +197,11 @@ def run_revision(
         spec_of(base), rev["action"], rev["slug"], rev.get("new_slug"), int(rev["variation"])
     )
     score = composer.compose(spec)
+    # A revision is played and rendered like the piece it changes (ADR-0032, ADR-0033).
+    score["performance"] = base.get("performance") or "composer"
+    score["renderers"] = dict(base.get("renderers") or {})
+    if score["performance"] == "phrased":
+        compose_job.apply_performance(score, sung=spec.form == "song")
     if abs(score["total_s"] - float(base["total_s"])) > 1e-6:
         raise AudioError("The revised piece does not have the same length as the original")
     part = next(p for p in score["parts"] if p["slug"] == target)
@@ -214,7 +219,10 @@ def run_revision(
     runtime.verify_file(paths.soundfont, runtime.SOUNDFONT_PINNED, check)
     progress(0.15, f"Rendering {part['name'].lower()}")
     midi_path = folder / "midi" / f"{target}.mid"
-    rendered, gain = compose_job.render_part(part, score, paths, rate, midi_path, work, cancelled)
+    part["renderer"] = compose_job.pick_renderer(part, score, paths, check)
+    rendered, gain = compose_job.render_part(
+        part, score, paths, rate, midi_path, work, cancelled, part["renderer"]
+    )
     check()
     frames = round(float(base["total_s"]) * rate)
     trim = float(rev.get("common_trim_db", 0.0))

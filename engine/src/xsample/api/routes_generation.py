@@ -22,7 +22,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from xsample.analysis.effective import effective
 from xsample.analysis.schema import AnalysisResult
 from xsample.api import schemas
-from xsample.generation import arranger, brief, compose_job, composer, runtime, songwriting
+from xsample.generation import (
+    arranger,
+    brief,
+    compose_job,
+    composer,
+    instruments,
+    runtime,
+    songwriting,
+)
 from xsample.generation import job as generation_job
 from xsample.generation import vocals as vocals_mod
 from xsample.jobs.manager import JobNotFoundError, JobRejectedError
@@ -108,6 +116,12 @@ class CompositionRequest(_Req):
     # (ADR-0032) plays the written score by phrase: dynamics, voicing, rubato, pedalling,
     # legato and vibrato by rule, nothing random.
     performance: Literal["composer", "phrased"] = "composer"
+    # Optional sampled instruments (ADR-0033), e.g. {"piano": "salamander"}. A renderer that is
+    # not installed is refused here; one that fails its checks in the worker falls back to the
+    # SoundFont and the take says so.
+    renderers: dict[Literal["piano"], Literal["soundfont", "salamander"]] = Field(
+        default_factory=dict
+    )
 
 
 class RevisionRequest(_Req):
@@ -365,6 +379,7 @@ def build_generation_router(state: EngineState) -> APIRouter:
         base = runtime.acestep_problem(paths, need_base=True)
         lm = runtime.acestep_problem(paths, need_lm=True)
         arr = runtime.arranger_problem(paths)
+        salamander = instruments.problem(instruments.InstrumentPaths(paths.data_dir), "salamander")
         engines = [
             EngineInfo(
                 id="acestep",
@@ -396,6 +411,18 @@ def build_generation_router(state: EngineState) -> APIRouter:
                 reason=arr,
                 license=f"FluidSynth LGPL-2.1; {runtime.SOUNDFONT_LICENSE}",
                 version=f"FluidSynth {runtime.FLUIDSYNTH_VERSION}, {runtime.SOUNDFONT}",
+                device="CPU",
+            ),
+            EngineInfo(
+                id="salamander",
+                name="Salamander Grand Piano (sampled piano for compositions)",
+                kind="an optional sampled piano (16 velocity layers, release and resonance "
+                "samples) played by sfizz; not a neural model",
+                available=salamander is None,
+                reason=salamander,
+                license=f"sfizz {instruments.SFIZZ_LICENSE}; {instruments.SALAMANDER_LICENSE}",
+                version=f"sfizz {instruments.SFIZZ_VERSION}, Salamander Grand Piano V3 "
+                f"(sfzinstruments {instruments.SALAMANDER_COMMIT[:7]})",
                 device="CPU",
             ),
         ]
@@ -697,6 +724,14 @@ def build_generation_router(state: EngineState) -> APIRouter:
             spec.check()
         except composer.CompositionError as exc:
             raise ProjectError(str(exc)) from exc
+        # Only instruments the piece has (the brief may choose them); the rest is ignored.
+        renderers = {k: v for k, v in req.renderers.items() if k in spec.instruments}
+        for renderer in renderers.values():
+            if renderer == "soundfont":
+                continue
+            missing = instruments.problem(instruments.InstrumentPaths(paths.data_dir), renderer)
+            if missing is not None:
+                raise ConflictError(missing)
         run_id = uuid.uuid4().hex
         params: dict[str, Any] = {
             "project_dir": str(root),
@@ -714,6 +749,7 @@ def build_generation_router(state: EngineState) -> APIRouter:
             "seed": spec.seed,
             "form": spec.form,
             "performance": req.performance,
+            "renderers": renderers,
         }
         try:
             job = state.jobs.submit("compose_music", params)

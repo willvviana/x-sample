@@ -132,6 +132,36 @@ def test_a_piece_is_composed_rendered_per_instrument_accepted_and_exported(
     assert float(np.abs(without - (mix - stems[1])).max()) < 1e-4
 
 
+def test_the_piano_can_be_the_sampled_salamander_with_the_phrased_performance(
+    studio: tuple[TestClient, Path],
+) -> None:
+    from xsample.generation import instruments
+
+    missing = instruments.problem(instruments.InstrumentPaths(DATA), "salamander")
+    if missing:
+        pytest.skip(missing)
+    client, root = studio
+    request = {
+        "description": "a calm acoustic ballad", "title": "Sampled piano", "bpm": 70,
+        "key": "D major", "duration_s": 20, "seed": 51, "instruments": ["piano", "violin"],
+        "performance": "phrased", "renderers": {"piano": "salamander"},
+    }  # fmt: skip
+    r = client.post("/api/project/compositions", headers=AUTH, json=request)
+    assert r.status_code == 202, r.text
+    job = finished(client, r.json()["id"])
+    assert job["state"] == "succeeded", job
+    take = job["take"]
+    assert [p["renderer"] for p in take["parts"]] == ["salamander", "soundfont"]
+    assert "CC-BY 3.0" in take["model"]["instruments"]["salamander"]["library_license"]
+    folder = root / "generated" / take["id"]
+    mix = read(folder / "take.wav")
+    assert take["measurements"]["clipped_samples"] == 0
+    assert np.abs(mix[-10:]).max() < 1e-4  # the piano's ring is faded, not cut
+    score = json.loads((folder / "score.json").read_text("utf-8"))
+    assert score["performance"] == "phrased" and score["renderers"] == {"piano": "salamander"}
+    assert any("Salamander" in d for d in score["decisions"])
+
+
 def test_a_running_composition_is_cancelled_and_leaves_nothing(
     studio: tuple[TestClient, Path],
 ) -> None:

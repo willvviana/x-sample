@@ -236,6 +236,10 @@ class ComposeParams(_Params):
     seed: int = Field(ge=0, le=2**31 - 1)
     form: Literal["auto", "song"] = "auto"
     performance: Literal["composer", "phrased"] = "composer"
+    # Per instrument: the renderer to use when installed (generation/instruments.py).
+    renderers: dict[Literal["piano"], Literal["soundfont", "salamander"]] = Field(
+        default_factory=dict
+    )
     sample_rate: int = Field(ge=8000, le=192000)
 
 

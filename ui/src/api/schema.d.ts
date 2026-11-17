@@ -2127,6 +2127,10 @@ export interface components {
        * @enum {string}
        */
       performance: "composer" | "phrased";
+      /** Renderers */
+      renderers?: {
+        [key: string]: "soundfont" | "salamander";
+      };
     };
     /** Compressor */
     Compressor: {
