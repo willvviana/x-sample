@@ -360,10 +360,6 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
       <section className="panel full page-head">
         <div>
           <h2>Create</h2>
-          <p className="muted small">
-            Describe the music you want. It is written and rendered on this computer; the brief is
-            not sent anywhere.
-          </p>
         </div>
         {/* Until the engine has answered, neither "ready" nor "unavailable" is known. */}
         <span
@@ -375,42 +371,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
       </section>
 
       <section className="panel" aria-labelledby="brief-title">
-        <h2 id="brief-title">Brief</h2>
-        {project?.lyrics && project.sources.length === 1 && project.sources[0]?.media && (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              const src = project.sources[0];
-              if (!src?.media) return;
-              const ref = {
-                sourceId: src.id,
-                projectId: project.id,
-                projectName: project.name,
-                name: src.original_name,
-              };
-              storeReference(ref);
-              setReference(ref);
-              setFidelity(80);
-              setSolo(false);
-              setProtect(true);
-              setBrief({
-                ...EMPTY,
-                title: project.name,
-                description:
-                  "Warm piano chords supporting a single soulful singer, restrained fills between phrases, clean natural sound",
-                engine: "acestep",
-                genre: "R&B",
-                subgenre: "Contemporary R&B",
-                vocals: "lead",
-                lyrics: project.lyrics,
-                seconds: String(Math.min(480, src.media.frames / project.sample_rate)),
-              });
-            }}
-          >
-            Replace brief with project lyrics + sample · R&amp;B · 80%
-          </button>
-        )}
+        <h2 id="brief-title">Song brief</h2>
         <div className="row wrap">
           {(["Backing", "Song"] as const).map((mode) => (
             <button
@@ -438,10 +399,6 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             </button>
           ))}
         </div>
-        <p className="small muted">
-          Backing creates an editable piano part with space for a lead. Song uses lyrics and a vocal
-          style for a stereo take. Both keep your draft lyrics.
-        </p>
         <form
           className="stack"
           onSubmit={(e) => {
@@ -451,99 +408,16 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
           <label>
             Description
             <textarea
-              rows={4}
+              rows={3}
               maxLength={1500}
               value={brief.description}
-              placeholder="A 3-minute emotional R&B instrumental with piano, violin, warm bass and subtle drums"
+              placeholder="Describe the sound, mood and instruments…"
               onChange={(e) => {
                 set("description", e.target.value);
               }}
               data-testid="create-description"
             />
           </label>
-          <div className="field-pair">
-            <label>
-              Engine
-              <select
-                value={brief.engine}
-                onChange={(e) => {
-                  set("engine", e.target.value as EngineChoice);
-                }}
-                data-testid="create-engine"
-              >
-                <option value="auto">Automatic</option>
-                <option value="composer">Structured Composition (separate tracks)</option>
-                <option value="acestep">AI Audio Generation (ACE-Step)</option>
-              </select>
-            </label>
-            <label>
-              Title
-              <input
-                value={brief.title}
-                maxLength={100}
-                placeholder="Optional"
-                onChange={(e) => {
-                  set("title", e.target.value);
-                }}
-                data-testid="create-title"
-              />
-            </label>
-          </div>
-          {composer && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={brief.songForm}
-                onChange={(e) => {
-                  set("songForm", e.target.checked);
-                }}
-                data-testid="create-song-form"
-              />
-              Song form: introduction, verse, chorus and ending (to sing over later)
-            </label>
-          )}
-          {composer && brief.songForm && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={brief.vocalFocus}
-                onChange={(e) => {
-                  set("vocalFocus", e.target.checked);
-                }}
-                data-testid="create-vocal-focus"
-              />
-              Vocal focus: in the verse and the chorus the piano and the violin leave room for the
-              singer (played by phrase; the instrumental arrangement stays available)
-            </label>
-          )}
-          {composer && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={brief.phrased}
-                onChange={(e) => {
-                  set("phrased", e.target.checked);
-                }}
-                data-testid="create-phrased"
-              />
-              Play by phrase: dynamics, rubato, pedalling and vibrato follow the phrases (by rule,
-              not random)
-            </label>
-          )}
-          {composer && salamander?.available === true && (
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={brief.sampledPiano}
-                onChange={(e) => {
-                  set("sampledPiano", e.target.checked);
-                }}
-                data-testid="create-sampled-piano"
-              />
-              Sampled piano: Salamander Grand Piano (16 velocity layers; CC-BY 3.0, credit Alexander
-              Holm when published)
-            </label>
-          )}
           <div className="field-pair">
             <label>
               Genre
@@ -557,42 +431,19 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               />
             </label>
             <label>
-              Mood
+              Subgenre
               <input
-                value={brief.mood}
-                maxLength={80}
+                list="ecoa-genres"
+                maxLength={60}
+                value={brief.subgenre}
                 onChange={(e) => {
-                  set("mood", e.target.value);
+                  set("subgenre", e.target.value);
                 }}
+                placeholder="Contemporary R&B"
               />
             </label>
           </div>
           <div className="field-pair">
-            <label>
-              Tempo (BPM)
-              <input
-                type="number"
-                min={30}
-                max={300}
-                value={brief.tempo}
-                onChange={(e) => {
-                  set("tempo", e.target.value);
-                }}
-                data-testid="create-tempo"
-              />
-            </label>
-            <label>
-              Key
-              <input
-                value={brief.key}
-                maxLength={20}
-                placeholder="A minor"
-                onChange={(e) => {
-                  set("key", e.target.value);
-                }}
-                data-testid="create-key"
-              />
-            </label>
             <label>
               Length (seconds)
               <input
@@ -605,6 +456,20 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                 }}
                 data-testid="create-seconds"
               />
+            </label>
+            <label>
+              Vocals
+              <select
+                value={brief.vocals}
+                onChange={(e) => {
+                  set("vocals", e.target.value as Brief["vocals"]);
+                }}
+                data-testid="create-vocals"
+              >
+                <option value="none">None (instrumental)</option>
+                <option value="lead">Lead vocal</option>
+                <option value="lead and backing">Lead and backing vocals</option>
+              </select>
             </label>
           </div>
           <div className="row wrap" aria-label="Length presets">
@@ -622,196 +487,8 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               </button>
             ))}
           </div>
-          <label>
-            Subgenre
-            <input
-              list="ecoa-genres"
-              maxLength={60}
-              value={brief.subgenre}
-              onChange={(e) => {
-                set("subgenre", e.target.value);
-              }}
-              placeholder="Contemporary R&B"
-            />
-          </label>
-          <datalist id="ecoa-genres">
-            {Object.keys(ecoa.genres).map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-          <fieldset className="chips">
-            <legend>Instruments</legend>
-            {INSTRUMENTS.map(({ label }) => (
-              <label key={label} className="check">
-                <input
-                  type="checkbox"
-                  checked={brief.instruments.includes(label)}
-                  onChange={(e) => {
-                    set(
-                      "instruments",
-                      e.target.checked
-                        ? [...brief.instruments, label]
-                        : brief.instruments.filter((i) => i !== label),
-                    );
-                  }}
-                />
-                {label}
-              </label>
-            ))}
-          </fieldset>
-          {!composer && (
-            <label>
-              Additional instrument (style prompt)
-              <input
-                list="ecoa-instruments"
-                maxLength={80}
-                value={brief.color}
-                onChange={(e) => {
-                  set("color", e.target.value);
-                }}
-              />
-              <datalist id="ecoa-instruments">
-                {ecoa.instruments.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
-            </label>
-          )}
-          <label>
-            Vocals
-            <select
-              value={brief.vocals}
-              onChange={(e) => {
-                set("vocals", e.target.value as Brief["vocals"]);
-              }}
-              data-testid="create-vocals"
-            >
-              <option value="none">None (instrumental)</option>
-              <option value="lead">Lead vocal</option>
-              <option value="lead and backing">Lead and backing vocals</option>
-            </select>
-          </label>
           {brief.vocals !== "none" && (
             <>
-              {brief.direction === "none" && (
-                <label>
-                  Rhyme in new lyrics
-                  <select
-                    value={brief.rhyme}
-                    onChange={(e) => {
-                      set("rhyme", e.target.value as Brief["rhyme"]);
-                    }}
-                  >
-                    <option value="natural">Natural rhymes</option>
-                    <option>AABB</option>
-                    <option>ABAB</option>
-                    <option value="free">Free verse</option>
-                  </select>
-                </label>
-              )}
-              {brief.direction === "none" && (
-                <label>
-                  Vocal style
-                  <input
-                    list="ecoa-voices"
-                    maxLength={120}
-                    value={brief.vocalStyle}
-                    onChange={(e) => {
-                      set("vocalStyle", e.target.value);
-                    }}
-                  />
-                  <datalist id="ecoa-voices">
-                    {Object.entries(ecoa.voices).map(([name, tags]) => (
-                      <option key={name} value={tags}>
-                        {name}
-                      </option>
-                    ))}
-                  </datalist>
-                </label>
-              )}
-              <label>
-                Songwriting direction (optional)
-                <select
-                  value={brief.direction}
-                  onChange={(e) => {
-                    set("direction", e.target.value as Brief["direction"]);
-                    if (e.target.value === "worship" && !songwriting) {
-                      client.songwritingOptions().then(setSongwriting, fail);
-                    }
-                  }}
-                  data-testid="create-direction"
-                >
-                  <option value="none">None</option>
-                  <option value="worship">Christian / Worship / Psalm-inspired</option>
-                </select>
-              </label>
-              {brief.direction === "worship" && (
-                <div className="stack" data-testid="create-worship">
-                  <label>
-                    Style
-                    <select
-                      value={brief.worshipStyle}
-                      onChange={(e) => {
-                        set("worshipStyle", e.target.value);
-                      }}
-                      data-testid="create-worship-style"
-                    >
-                      {Object.entries(songwriting?.worship_styles ?? { worship: "Worship" }).map(
-                        ([id, label]) => (
-                          <option key={id} value={id}>
-                            {label}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                  </label>
-                  <label>
-                    Book or psalm
-                    <input
-                      list="create-passages"
-                      value={brief.passage}
-                      maxLength={80}
-                      onChange={(e) => {
-                        set("passage", e.target.value);
-                      }}
-                      data-testid="create-passage"
-                    />
-                    <datalist id="create-passages">
-                      {Object.entries(songwriting?.passages ?? {}).map(([name, theme]) => (
-                        <option key={name} value={name}>
-                          {theme}
-                        </option>
-                      ))}
-                    </datalist>
-                  </label>
-                  <label>
-                    Theme
-                    <input
-                      value={brief.theme}
-                      maxLength={300}
-                      placeholder="trust in God's guidance"
-                      onChange={(e) => {
-                        set("theme", e.target.value);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Vocal style
-                    <input
-                      value={brief.vocalStyle}
-                      maxLength={120}
-                      placeholder="natural, expressive, clearly articulated"
-                      onChange={(e) => {
-                        set("vocalStyle", e.target.value);
-                      }}
-                    />
-                  </label>
-                  <p className="muted small">
-                    Lyrics are written new, inspired by the passage; no Bible translation is quoted.
-                    Lines that use well-known Scripture wording are listed after writing.
-                  </p>
-                </div>
-              )}
               <label>
                 Lyrics
                 <textarea
@@ -825,6 +502,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                   data-testid="create-lyrics"
                 />
               </label>
+              <LyricCheck client={client} lyrics={brief.lyrics} />
               <div className="row">
                 <button
                   type="button"
@@ -872,7 +550,345 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                   {lyricsNote}
                 </p>
               )}
+              <details className="create-options">
+                <summary>Lyrics &amp; voice settings</summary>
+                <div className="stack">
+                  {brief.direction === "none" && (
+                    <label>
+                      Rhyme in new lyrics
+                      <select
+                        value={brief.rhyme}
+                        onChange={(e) => {
+                          set("rhyme", e.target.value as Brief["rhyme"]);
+                        }}
+                      >
+                        <option value="natural">Natural rhymes</option>
+                        <option>AABB</option>
+                        <option>ABAB</option>
+                        <option value="free">Free verse</option>
+                      </select>
+                    </label>
+                  )}
+                  {brief.direction === "none" && (
+                    <label>
+                      Vocal style
+                      <input
+                        list="ecoa-voices"
+                        maxLength={120}
+                        value={brief.vocalStyle}
+                        onChange={(e) => {
+                          set("vocalStyle", e.target.value);
+                        }}
+                      />
+                      <datalist id="ecoa-voices">
+                        {Object.entries(ecoa.voices).map(([name, tags]) => (
+                          <option key={name} value={tags}>
+                            {name}
+                          </option>
+                        ))}
+                      </datalist>
+                    </label>
+                  )}
+                  <label>
+                    Songwriting direction (optional)
+                    <select
+                      value={brief.direction}
+                      onChange={(e) => {
+                        set("direction", e.target.value as Brief["direction"]);
+                        if (e.target.value === "worship" && !songwriting) {
+                          client.songwritingOptions().then(setSongwriting, fail);
+                        }
+                      }}
+                      data-testid="create-direction"
+                    >
+                      <option value="none">None</option>
+                      <option value="worship">Christian / Worship / Psalm-inspired</option>
+                    </select>
+                  </label>
+                  {brief.direction === "worship" && (
+                    <div className="stack" data-testid="create-worship">
+                      <label>
+                        Style
+                        <select
+                          value={brief.worshipStyle}
+                          onChange={(e) => {
+                            set("worshipStyle", e.target.value);
+                          }}
+                          data-testid="create-worship-style"
+                        >
+                          {Object.entries(
+                            songwriting?.worship_styles ?? { worship: "Worship" },
+                          ).map(([id, label]) => (
+                            <option key={id} value={id}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Book or psalm
+                        <input
+                          list="create-passages"
+                          value={brief.passage}
+                          maxLength={80}
+                          onChange={(e) => {
+                            set("passage", e.target.value);
+                          }}
+                          data-testid="create-passage"
+                        />
+                        <datalist id="create-passages">
+                          {Object.entries(songwriting?.passages ?? {}).map(([name, theme]) => (
+                            <option key={name} value={name}>
+                              {theme}
+                            </option>
+                          ))}
+                        </datalist>
+                      </label>
+                      <label>
+                        Theme
+                        <input
+                          value={brief.theme}
+                          maxLength={300}
+                          placeholder="trust in God's guidance"
+                          onChange={(e) => {
+                            set("theme", e.target.value);
+                          }}
+                        />
+                      </label>
+                      <label>
+                        Vocal style
+                        <input
+                          value={brief.vocalStyle}
+                          maxLength={120}
+                          placeholder="natural, expressive, clearly articulated"
+                          onChange={(e) => {
+                            set("vocalStyle", e.target.value);
+                          }}
+                        />
+                      </label>
+                      <p className="muted small">
+                        Lyrics are written new, inspired by the passage; no Bible translation is
+                        quoted. Lines that use well-known Scripture wording are listed after
+                        writing.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </details>
             </>
+          )}
+          <details className="create-options">
+            <summary>Instruments, tempo &amp; key</summary>
+            <div className="stack">
+              <div className="field-pair">
+                <label>
+                  Tempo (BPM)
+                  <input
+                    type="number"
+                    min={30}
+                    max={300}
+                    value={brief.tempo}
+                    onChange={(e) => {
+                      set("tempo", e.target.value);
+                    }}
+                    data-testid="create-tempo"
+                  />
+                </label>
+                <label>
+                  Key
+                  <input
+                    value={brief.key}
+                    maxLength={20}
+                    placeholder="A minor"
+                    onChange={(e) => {
+                      set("key", e.target.value);
+                    }}
+                    data-testid="create-key"
+                  />
+                </label>
+                <label>
+                  Mood
+                  <input
+                    value={brief.mood}
+                    maxLength={80}
+                    onChange={(e) => {
+                      set("mood", e.target.value);
+                    }}
+                  />
+                </label>
+              </div>
+              <datalist id="ecoa-genres">
+                {Object.keys(ecoa.genres).map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              <fieldset className="chips">
+                <legend>Instruments</legend>
+                {INSTRUMENTS.map(({ label }) => (
+                  <label key={label} className="check">
+                    <input
+                      type="checkbox"
+                      checked={brief.instruments.includes(label)}
+                      onChange={(e) => {
+                        set(
+                          "instruments",
+                          e.target.checked
+                            ? [...brief.instruments, label]
+                            : brief.instruments.filter((i) => i !== label),
+                        );
+                      }}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </fieldset>
+              {!composer && (
+                <label>
+                  Additional instrument (style prompt)
+                  <input
+                    list="ecoa-instruments"
+                    maxLength={80}
+                    value={brief.color}
+                    onChange={(e) => {
+                      set("color", e.target.value);
+                    }}
+                  />
+                  <datalist id="ecoa-instruments">
+                    {ecoa.instruments.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                </label>
+              )}
+            </div>
+          </details>
+          <details className="create-options">
+            <summary>Engine &amp; performance</summary>
+            <div className="stack">
+              <div className="field-pair">
+                <label>
+                  Engine
+                  <select
+                    value={brief.engine}
+                    onChange={(e) => {
+                      set("engine", e.target.value as EngineChoice);
+                    }}
+                    data-testid="create-engine"
+                  >
+                    <option value="auto">Automatic</option>
+                    <option value="composer">Structured Composition (separate tracks)</option>
+                    <option value="acestep">AI Audio Generation (ACE-Step)</option>
+                  </select>
+                </label>
+                <label>
+                  Title
+                  <input
+                    value={brief.title}
+                    maxLength={100}
+                    placeholder="Optional"
+                    onChange={(e) => {
+                      set("title", e.target.value);
+                    }}
+                    data-testid="create-title"
+                  />
+                </label>
+              </div>
+              {composer && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={brief.songForm}
+                    onChange={(e) => {
+                      set("songForm", e.target.checked);
+                    }}
+                    data-testid="create-song-form"
+                  />
+                  Song form: introduction, verse, chorus and ending (to sing over later)
+                </label>
+              )}
+              {composer && brief.songForm && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={brief.vocalFocus}
+                    onChange={(e) => {
+                      set("vocalFocus", e.target.checked);
+                    }}
+                    data-testid="create-vocal-focus"
+                  />
+                  Vocal focus: in the verse and the chorus the piano and the violin leave room for
+                  the singer (played by phrase; the instrumental arrangement stays available)
+                </label>
+              )}
+              {composer && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={brief.phrased}
+                    onChange={(e) => {
+                      set("phrased", e.target.checked);
+                    }}
+                    data-testid="create-phrased"
+                  />
+                  Play by phrase: dynamics, rubato, pedalling and vibrato follow the phrases (by
+                  rule, not random)
+                </label>
+              )}
+              {composer && salamander?.available === true && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={brief.sampledPiano}
+                    onChange={(e) => {
+                      set("sampledPiano", e.target.checked);
+                    }}
+                    data-testid="create-sampled-piano"
+                  />
+                  Sampled piano: Salamander Grand Piano (16 velocity layers; CC-BY 3.0, credit
+                  Alexander Holm when published)
+                </label>
+              )}
+            </div>
+          </details>
+        </form>
+      </section>
+      <aside className="create-rail">
+        <section className="panel stack">
+          <h2>Session</h2>
+          {project?.lyrics && project.sources.length === 1 && project.sources[0]?.media && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                const src = project.sources[0];
+                if (!src?.media) return;
+                const ref = {
+                  sourceId: src.id,
+                  projectId: project.id,
+                  projectName: project.name,
+                  name: src.original_name,
+                };
+                storeReference(ref);
+                setReference(ref);
+                setFidelity(80);
+                setSolo(false);
+                setProtect(true);
+                setBrief({
+                  ...EMPTY,
+                  title: project.name,
+                  description:
+                    "Warm piano chords supporting a single soulful singer, restrained fills between phrases, clean natural sound",
+                  engine: "acestep",
+                  genre: "R&B",
+                  subgenre: "Contemporary R&B",
+                  vocals: "lead",
+                  lyrics: project.lyrics,
+                  seconds: String(Math.min(480, src.media.frames / project.sample_rate)),
+                });
+              }}
+            >
+              Use project lyrics + sample · 80%
+            </button>
           )}
           {usableReference && !composer && (
             <>
@@ -892,21 +908,6 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               </label>
               <p className="muted small">{fidelityEffect("music", "acestep", fidelity, true)}</p>
             </>
-          )}
-          {reading && (
-            <div className="notice info small" data-testid="create-understood">
-              <strong>How the brief is read</strong> (by a keyword reader, not a language model):{" "}
-              {reading.understood.length > 0 ? reading.understood.join("; ") : "nothing specific"}.
-              {reading.assumed.length > 0 && ` Assumed: ${reading.assumed.join("; ")}.`}
-              {composer && (
-                <>
-                  {" "}
-                  Planned form, about {Math.round(reading.planned_duration_s)} s at{" "}
-                  {reading.duration_s === seconds ? "this" : "the described"} length:{" "}
-                  {reading.sections.join(", ")}, final chord.
-                </>
-              )}
-            </div>
           )}
           <div className="row">
             <button
@@ -935,8 +936,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             </p>
           ) : !anyAvailable ? (
             <p id="generate-why" className="notice warn small" data-testid="create-why">
-              Generate is off: X-Sample has no generative model installed, and it does not call any
-              online service. Nothing is generated or simulated here.
+              There is no generative model installed.
               {music?.reason ? ` (${music.reason}.)` : ""}
             </p>
           ) : !available ? (
@@ -947,23 +947,19 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             </p>
           ) : (
             <p id="generate-why" className="muted small" data-testid="create-why">
-              <strong data-testid="create-engine-used">
+              <strong data-testid="create-engine-used" title={why}>
                 {composer ? "Structured Composition" : "AI Audio Generation (ACE-Step 1.5)"}
               </strong>{" "}
-              ({why}).{" "}
-              {composer
-                ? blocked
-                  ? "It writes instrumental music only and follows no reference: choose no vocals and remove the reference, or use AI Audio Generation."
-                  : `X-Sample writes the notes by rule (not a neural model) and renders each instrument by itself on the CPU: ${String(seconds)} s with every instrument on its own track. The piece ends on whole bars, so its length can differ by a few seconds.${
-                      notComposable.length > 0
-                        ? ` Not available in this engine and left out: ${notComposable.join(", ")}.`
-                        : ""
-                    }`
+              {blocked
+                ? "Choose AI Audio Generation for a reference or singing."
                 : needsLyrics
-                  ? "Write or generate the lyrics to sing, or choose no vocals."
-                  : `Generates ${String(seconds)} s as one stereo recording on ${
-                      caps.default_backend === "vulkan" ? "the GPU" : "the CPU"
-                    }${usableReference ? ", following the reference recording" : ""}: the instruments cannot be edited separately. One generation is at most 8 minutes.`}
+                  ? "Add lyrics to start."
+                  : separate
+                    ? "Separate lead over the full recording."
+                    : composer
+                      ? `Editable instrument tracks · ${String(seconds)} s`
+                      : `Stereo take · ${String(seconds)} s`}
+              {composer && notComposable.length > 0 && ` Omitted: ${notComposable.join(", ")}.`}
               {project ? "" : " A new project is made to hold it."}
             </p>
           )}
@@ -977,121 +973,133 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               {error}
             </p>
           )}
-        </form>
-      </section>
-
-      <section className="panel" aria-labelledby="ref-title">
-        <h2 id="ref-title">Reference</h2>
-        {reference ? (
-          <div className="stack" data-testid="create-reference">
-            <p>
-              <strong>{reference.name}</strong>
-              {usableReference && brief.vocals === "lead" && !composer && (
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={solo}
-                    onChange={(e) => {
-                      setSolo(e.target.checked);
-                    }}
-                  />
-                  Separate lead over the unchanged full sample. Style applies to singing only.
-                </label>
+          {reading && (
+            <div className="notice info small" data-testid="create-understood">
+              <strong>How the brief is read</strong> (by a keyword reader, not a language model):{" "}
+              {reading.understood.length > 0 ? reading.understood.join("; ") : "nothing specific"}.
+              {reading.assumed.length > 0 && ` Assumed: ${reading.assumed.join("; ")}.`}
+              {composer && (
+                <>
+                  {" "}
+                  Planned form, about {Math.round(reading.planned_duration_s)} s at{" "}
+                  {reading.duration_s === seconds ? "this" : "the described"} length:{" "}
+                  {reading.sections.join(", ")}, final chord.
+                </>
               )}
-              {windowInfo && (
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={protect}
-                    onChange={(e) => {
-                      setProtect(e.target.checked);
-                    }}
-                  />
-                  Guide vocals from {windowInfo.start_s} to {windowInfo.end_s} s.{" "}
-                  {windowInfo.evidence}. Check the take by ear.
-                </label>
-              )}
-              {windowInfo === null && (
-                <p className="small muted">
-                  No reliable vocal window. Analyze the sample or mark instrumental sections in your
-                  lyrics.
+            </div>
+          )}
+        </section>
+        <section className="panel" aria-labelledby="ref-title">
+          <h2 id="ref-title">Reference</h2>
+          {reference ? (
+            <div className="stack" data-testid="create-reference">
+              <p>
+                <strong>{reference.name}</strong>
+                {usableReference && brief.vocals === "lead" && !composer && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={solo}
+                      onChange={(e) => {
+                        setSolo(e.target.checked);
+                      }}
+                    />
+                    Separate lead over the unchanged full sample. Style applies to singing only.
+                  </label>
+                )}
+                {windowInfo && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={protect}
+                      onChange={(e) => {
+                        setProtect(e.target.checked);
+                      }}
+                    />
+                    Guide vocals from {windowInfo.start_s} to {windowInfo.end_s} s.{" "}
+                    {windowInfo.evidence}. Check the take by ear.
+                  </label>
+                )}
+                {windowInfo === null && (
+                  <p className="small muted">
+                    No reliable vocal window. Analyze the sample or mark instrumental sections in
+                    your lyrics.
+                  </p>
+                )}
+                <br />
+                <span className="muted small">from project {reference.projectName}</span>
+              </p>
+              {project?.id !== reference.projectId ? (
+                <p className="muted small">That project is not open right now.</p>
+              ) : (
+                <p className="muted small">
+                  AI Audio Generation makes the new music from this recording’s audio, at the
+                  fidelity set in the brief.
                 </p>
               )}
-              <br />
-              <span className="muted small">from project {reference.projectName}</span>
-            </p>
-            {project?.id !== reference.projectId ? (
-              <p className="muted small">That project is not open right now.</p>
-            ) : (
-              <p className="muted small">
-                AI Audio Generation makes the new music from this recording’s audio, at the fidelity
-                set in the brief.
-              </p>
-            )}
-            <div className="row">
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  storeReference(undefined);
-                  setReference(undefined);
-                }}
-              >
-                Remove reference
-              </button>
+              <div className="row">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    storeReference(undefined);
+                    setReference(undefined);
+                  }}
+                >
+                  Remove reference
+                </button>
+              </div>
             </div>
+          ) : (
+            <p className="muted">
+              No reference chosen. On the Sample page, pick a recording and choose “Use as
+              reference”.
+            </p>
+          )}
+          <div className="row">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                onNavigate("sample");
+              }}
+              data-testid="create-to-sample"
+            >
+              Go to Sample
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                onNavigate("editor");
+              }}
+            >
+              Go to Editor
+            </button>
           </div>
-        ) : (
-          <p className="muted">
-            No reference chosen. On the Sample page, pick a recording and choose “Use as reference”.
-          </p>
-        )}
-        <div className="row">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              onNavigate("sample");
-            }}
-            data-testid="create-to-sample"
-          >
-            Go to Sample
-          </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              onNavigate("editor");
-            }}
-          >
-            Go to Editor
-          </button>
-        </div>
-
-        <h3 className="spaced">What this computer can do</h3>
-        <ul className="capabilities" data-testid="create-capabilities">
-          {ROWS.map((row) => {
-            const found = row.ids.map((id) => capability(caps, id));
-            const ok = found.length > 0 && found.every((c) => c?.available === true);
-            const first = found.find((c) => c && !c.available) ?? found[0];
-            return (
-              <li key={row.name}>
-                <span>{row.name}</span>
-                <span className={`badge ${ok ? "ok" : "warn"}`}>
-                  {ok ? "available" : "unavailable"}
-                </span>
-                <span className="muted small full">
-                  {ok ? first?.detail : (first?.reason ?? "No generative model is installed.")}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="muted small">
-          Instruments, vocals and genre changes work on a recording: use the AI studio in the
-          Editor.
-        </p>
-      </section>
+          <details className="create-options">
+            <summary>Installed tools</summary>
+            <ul className="capabilities" data-testid="create-capabilities">
+              {ROWS.map((row) => {
+                const found = row.ids.map((id) => capability(caps, id));
+                const ok = found.length > 0 && found.every((c) => c?.available === true);
+                const first = found.find((c) => c && !c.available) ?? found[0];
+                return (
+                  <li key={row.name}>
+                    <span>{row.name}</span>
+                    <span className={`badge ${ok ? "ok" : "warn"}`}>
+                      {ok ? "available" : "unavailable"}
+                    </span>
+                    <span className="muted small full">
+                      {ok ? first?.detail : (first?.reason ?? "No generative model is installed.")}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+        </section>
+      </aside>
 
       {project && (
         <section className="panel full" aria-labelledby="create-takes-title">
@@ -1117,6 +1125,54 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             }}
           />
         </section>
+      )}
+    </div>
+  );
+}
+
+function LyricCheck({ client, lyrics }: { client: EngineClient; lyrics: string }) {
+  const [report, setReport] = useState<{ text: string; message: string }>();
+  const [loading, setLoading] = useState(false);
+  if (!lyrics.trim()) return null;
+  return (
+    <div className="lyric-check">
+      <button
+        type="button"
+        className="secondary"
+        disabled={loading}
+        onClick={() => {
+          setLoading(true);
+          client
+            .checkLyrics(lyrics)
+            .then(
+              (rows) => {
+                const message = rows
+                  .map(
+                    (r) => r.ending + " · " + (r.rhyme ?? "?") + " · " + String(r.syllables ?? "?"),
+                  )
+                  .join("   /   ");
+                setReport({ text: lyrics, message: message || "No English lines found." });
+              },
+              () => {
+                setReport({
+                  text: lyrics,
+                  message: "English lyric check unavailable. Check the local CMU dictionary.",
+                });
+              },
+            )
+            .finally(() => {
+              setLoading(false);
+            });
+        }}
+      >
+        Check English rhymes
+      </button>
+      {report?.text === lyrics && (
+        <p className="small muted" role="status">
+          Line ending · rhyme group · estimated syllables
+          <br />
+          {report.message}
+        </p>
       )}
     </div>
   );

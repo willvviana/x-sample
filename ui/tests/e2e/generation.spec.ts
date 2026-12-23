@@ -342,6 +342,7 @@ test("Create offers an optional worship songwriting direction from the engine's 
   await projectWithTone(page, `Worship ${String(Date.now())}`);
   await page.getByTestId("tab-create").click();
   await page.getByTestId("create-vocals").selectOption("lead");
+  await page.getByText("Lyrics & voice settings", { exact: true }).click();
   const direction = page.getByTestId("create-direction");
   await expect(direction).toHaveValue("none");
   await expect(page.getByTestId("create-worship")).toHaveCount(0);
@@ -371,6 +372,7 @@ test("ECOA piano presets keep draft lyrics and separate backing from a stereo so
   const song = page.getByRole("button", { name: "R&B piano · Song" });
   await song.click();
   await expect(page.getByTestId("create-vocals")).toHaveValue("lead");
+  await page.getByText("Lyrics & voice settings", { exact: true }).click();
   await page.getByLabel("Rhyme in new lyrics").selectOption("ABAB");
   await page.getByTestId("create-lyrics").fill("Draft only");
   await page.getByRole("button", { name: "R&B piano · Backing" }).click();
@@ -395,7 +397,7 @@ test("Create loads project lyrics with the full reference at 80 percent", async 
   expect(result.ok()).toBeTruthy();
   await page.reload();
   await page.getByTestId("tab-create").click();
-  await page.getByRole("button", { name: /Replace brief with project lyrics/ }).click();
+  await page.getByRole("button", { name: /Use project lyrics/ }).click();
   await expect(page.getByTestId("create-fidelity")).toHaveValue("80");
   await expect(page.getByTestId("create-lyrics")).toHaveValue("[Verse]\nDraft only");
   await expect(page.getByLabel("Subgenre")).toHaveValue("Contemporary R&B");

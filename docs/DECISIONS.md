@@ -460,3 +460,29 @@ Create can load a one-source project and its lyrics into an R&B brief. Genre and
 The engine uses the newest matching analysis sidecar, the level curve and downbeats to reserve an instrumental bar at each edge. It abstains on inadequate evidence. These are suggested margins, not semantic recognition of every intro or outro. A stereo request gets section cues. A separate vocal can be gated within the proposed interval and leveled with the existing phrase ride. The project lyrics stay unchanged. Listen for early pickups, truncated consonants, masking and unwanted noise before accepting. No noise removal is applied automatically.
 
 Playlist copies are selectable like other ECOA recordings. Notes remain local and only explicitly selected excerpts enter the assistant input. No automatic history transfer. The private transcription job verifies the installed Whisper CLI and model, processes up to ten minutes in one-minute chunks and skips silence. The output is an estimate and may lose words at chunk boundaries. The route opens no capture device.
+
+## ADR-0037 — Reference covers, a separate lyric take and English prosody
+
+A high-strength cover can preserve dynamics and harmony while ignoring the requested words. Judge these independently. For the Psalm 71 trial the first 51-second Turbo cover followed the reference at 0.80 (cover-nofsq, 0.60 of denoising steps). Correlations of 0.935 for loudness and 0.781 for chroma coexisted with zero correct words in a Whisper alignment of 56 words. Speech recognition in music is fallible. Reject that result as a lyric performance. Keep the backing available for a separate Base vocal conditioned on the middle region. Pad the lead to the original timeline and keep the fades within the bounds. Never gate the stereo backing as a shortcut.
+
+The native ace-synth executable failed the local Windows signing policy. No security changes. An experimental offline [ACE-Step Python](https://github.com/ACE-Step/ACE-Step-1.5) adapter uses a trusted existing installation in a separate process. Set XSAMPLE_ACE_CPU_HOME to its absolute project directory before launch to opt in for reference covers and windowed leads. Explicit Vulkan requests keep the native path. The existing runtime checks still apply. PyTorch weights, executable environment, checkpoints and working audio stay outside Git. Live tests use the independent tool in the installed environment. A passing isolated render does not prove the web worker succeeds. Do not assume other generation modes are available when Windows blocks the command-line binaries.
+
+The initial 12 and 16 GiB worker limits coincided with model-load crashes. A standalone process reached 19.1 GB private commit on this host. Reserve 12 GiB physical availability and allow up to 24 GiB of private commit per process only for the opt-in job. This is pagefile-backed CPU memory, not GPU VRAM. The regular adapter budget is unchanged. Run one large inference at a time. Use the verified [MIT Base weights](https://huggingface.co/ACE-Music/acestep-v15-base/tree/e432212fec32b8965a14ffa57ae653438d6abd14) (4,787,825,604 bytes) and the existing Turbo, text encoder and VAE. The helper checks pinned weight hashes. Model code comes from the trusted local ACE-Step installation.
+
+The optional [CMUdict](https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690) snapshot and its [license](https://github.com/cmusphinx/cmudict/blob/74790861f652b15e4ac49015a90074ad62a27690/LICENSE) live together in the local data dictionary folder. Verify SHA-256 before parsing. Use the first listed pronunciation and the final stressed vowel through the end of the word. Missing entries stay unknown. This helps catch crowded lines and compare rhyme groups. It cannot predict a singer's pronunciation or timing.
+
+### Listening trial
+
+The 51-second Psalm 71 draft uses the same Turbo backing for both Base leads. The six-line lead has clearer pauses and leaves room for the title phrase. Whisper aligned 30 of 42 words in isolation and 25 in the mix (42.9% mix word error rate). The eight-line alternate aligned 33 of 56 words in the mix (55.4% word error rate). Both have unreliable endings. Review the first and last lines by ear before accepting either. No lyric accuracy or commercial quality claim follows from these measurements.
+
+The shorter mix measured −14.1 LUFS, −1.6 dBTP on WAV and −1.5 dBTP after MP3 encoding. The lead stem has digital silence outside 6.08–47.12 seconds. This gate cannot remove vocal leakage from a stereo cover. Reference correlations on the shorter master were 0.897 for loudness contour and 0.457 for pitch-class content. Neither is a measure of perceptual fidelity. The local project reopened with two aligned stems and exported a 24-bit WAV.
+
+### GitHub evaluation
+
+| Area | Source | Decision |
+| --- | --- | --- |
+| Arrangement and harmony | [Tonal](https://github.com/tonaljs/tonal) | Chord and interval abstractions are useful for editor labels. Keep current analysis in the engine to avoid competing pitch interpretations. |
+| Melody | [Basic Pitch](https://github.com/spotify/basic-pitch) | Consider an isolated piano or vocal transcription benchmark against the editable score. No new pitch model was installed. |
+| Articulation | [sfizz](https://github.com/sfztools/sfizz) | Keep the sampled piano, pedal and release handling already approved by listening. Better string articulation requires a library that supplies those samples. |
+| Singing | [DiffSinger](https://github.com/openvpi/DiffSinger) | A future candidate for explicit phoneme and duration control. The software license does not grant rights to a voice. |
+| Mastering | [pyloudnorm](https://github.com/csteinmetz1/pyloudnorm) | Keep FFmpeg EBU R128 and remeasure decoded MP3 true peaks. Integrated normalization cannot address phrase masking. |

@@ -337,6 +337,7 @@ def _import(client: TestClient, auth: dict[str, str], path: Path) -> str:
         ("/api/generation/jobs/abc", "GET"),
         ("/api/generation/jobs/abc/cancel", "POST"),
         ("/api/generation/lyrics", "POST"),
+        ("/api/generation/prosody", "POST"),
         ("/api/project/lyrics", "PUT"),
         ("/api/assistant/intent", "POST"),
     ],

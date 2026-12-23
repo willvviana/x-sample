@@ -174,6 +174,7 @@ class GenerateParams(_Params):
     source_rms: float | None = Field(None, ge=0.0)
     reference_source_id: str | None = Field(None, pattern=r"^src_[0-9a-f]{12}$")
     song_window: dict[str, float | str] | None = None
+    cpu_cover: bool = False
     reference_media_path: str | None = Field(None, max_length=300)
     context_path: str | None = Field(None, max_length=300)
     bpm: int | None = Field(None, ge=30, le=300)
@@ -319,6 +320,8 @@ def _generate_vram(p: BaseModel) -> int:
 def _generate_ram(p: BaseModel) -> int:
     if getattr(p, "engine", "acestep") == "arranger":
         return 600 * MiB
+    if getattr(p, "cpu_cover", False):
+        return 12 * GiB
     return 4 * GiB if _generate_uses_gpu(p) else 8 * GiB
 
 

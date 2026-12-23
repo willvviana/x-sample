@@ -1529,6 +1529,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/generation/prosody": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Check Prosody */
+    post: operations["check_prosody_api_generation_prosody_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/lyrics": {
     parameters: {
       query?: never;
@@ -3034,6 +3051,15 @@ export interface components {
       purposes: {
         [key: string]: components["schemas"]["PurposeVerdict"];
       };
+    };
+    /** Line */
+    Line: {
+      /** Ending */
+      ending: string;
+      /** Syllables */
+      syllables: number | null;
+      /** Rhyme */
+      rhyme: string | null;
     };
     /** LinkRequest */
     LinkRequest: {
@@ -7539,6 +7565,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["SongwritingOptions"];
+        };
+      };
+    };
+  };
+  check_prosody_api_generation_prosody_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["LyricsText"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Line"][];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

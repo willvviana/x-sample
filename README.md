@@ -15,6 +15,12 @@ Local Windows music editor and production workspace. The development branch comb
 - Analyze the sample first. A timing guide appears when there is enough level and beat evidence. Check the suggested vocal window by ear. A stereo take can ignore section cues. **Separate lead** uses the existing backing unchanged and can fade the isolated vocal inside the estimated window. Review any cut words before accepting a take.
 - The Sample page transcribes saved recordings in English or Portuguese with the optional local Whisper runtime. Search ECOA notes from Assistant and append selected excerpts only after reading them. The import browser also reads playlist audio copies.
 
+### Reviewing a song
+
+Create keeps the brief, vocal choice and lyrics visible. Expand **Lyrics & voice settings**, **Instruments, tempo & key**, or **Engine & performance** for finer controls. **Check English rhymes** shows line endings, matching rhyme groups and estimated syllables with the optional local CMUdict installation. An unknown word can leave a count blank. No lyrics are uploaded.
+
+For an instrumental opening and ending, compare the stereo take with a **Separate lead** on an analyzed backing. The stereo model can ignore timing instructions. Audition the separate lead for missing words before accepting it. See [ADR-0037](docs/DECISIONS.md) for the experimental local CPU adapter, installation details and limitations.
+
 ## Bring in samples
 
 - Record your microphone or system output with the Recorder. Start capture explicitly, then stop and save or discard. Use recordings you have rights to use.

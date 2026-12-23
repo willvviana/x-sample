@@ -696,6 +696,9 @@ export class EngineClient {
   songwritingOptions(): Promise<SongwritingOptions> {
     return this.request("/api/generation/songwriting");
   }
+  checkLyrics(text: string): Promise<components["schemas"]["Line"][]> {
+    return this.post("/api/generation/prosody", { text });
+  }
   saveLyrics(text: string): Promise<ProjectView> {
     return this.put("/api/project/lyrics", { text });
   }

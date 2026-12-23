@@ -295,9 +295,12 @@ class JobManager:
         if self.settings.block_network_in_workers:
             env["XSAMPLE_BLOCK_NETWORK"] = "1"
 
-        job_object = WorkerJobObject(
-            KINDS[job.kind].memory_limit_bytes or self.settings.worker_memory_limit_bytes
-        )
+        limit_bytes = KINDS[job.kind].memory_limit_bytes or self.settings.worker_memory_limit_bytes
+        # PyTorch maps the checkpoint and allocates a converted copy during CPU inference.
+        # Only the private opt-in cover path needs this Windows private commit allowance.
+        if job.kind == "generate_audio" and job.params.get("cpu_cover"):
+            limit_bytes = 24 * 1024**3
+        job_object = WorkerJobObject(limit_bytes)
         cancel_event = CancelEvent.create()
         stop_event = CancelEvent.create()
         proc = subprocess.Popen(

@@ -8,6 +8,7 @@ track (the ordinary import path), after which it is edited like any other audio.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 import uuid
@@ -28,6 +29,7 @@ from xsample.generation import (
     compose_job,
     composer,
     instruments,
+    prosody,
     runtime,
     song_window,
     songwriting,
@@ -668,6 +670,9 @@ def build_generation_router(state: EngineState) -> APIRouter:
             if req.reference_source_id:
                 ref, analysis, _ = source_of(req.reference_source_id, "reference")
                 assert ref.media is not None
+                if os.environ.get("XSAMPLE_ACE_CPU_HOME") and req.backend != "vulkan":
+                    params["backend"] = "cpu"
+                    params["cpu_cover"] = True
                 params["reference_source_id"] = ref.id
                 params["reference_media_path"] = ref.media.path
                 audio_seconds = min(req.duration_s, ref.media.frames / rate)
@@ -734,6 +739,13 @@ def build_generation_router(state: EngineState) -> APIRouter:
                 if not req.lyrics.strip():
                     raise ProjectError("Write or generate the lyrics to sing first")
                 if req.protect_edges:
+                    if (
+                        os.environ.get("XSAMPLE_ACE_CPU_HOME")
+                        and req.backend != "vulkan"
+                        and req.vocal_kind == "lead"
+                    ):
+                        params["backend"] = "cpu"
+                        params["cpu_cover"] = True
                     margins = window(src.id, audio_seconds)
                     if margins is None:
                         raise ProjectError("Analyze the recording first to guide the lead")
@@ -1492,6 +1504,13 @@ def build_generation_router(state: EngineState) -> APIRouter:
             worship_styles={k: str(v["label"]) for k, v in songwriting.WORSHIP_STYLES.items()},
             passages={k: v["theme"] for k, v in songwriting.PASSAGES.items()},
         )
+
+    @api.post("/generation/prosody", tags=["generation"])
+    def check_prosody(req: LyricsText) -> list[prosody.Line]:
+        path = state.settings.data_dir / "dictionaries/cmudict-7479086/cmudict.dict"
+        if not path.is_file() or not (sounds := prosody.dictionary(path, path.stat().st_mtime_ns)):
+            raise ConflictError("Verified CMUdict English dictionary is not installed")
+        return prosody.scan(req.text, sounds)
 
     @api.put("/project/lyrics", response_model=ProjectView, tags=["generation"])
     def save_lyrics(req: LyricsText) -> ProjectView:

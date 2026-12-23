@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import time
 from collections.abc import Callable
@@ -463,8 +464,11 @@ def _run_acestep(
         from xsample.generation import song_window
 
         margins = song_window.Window.model_validate(params["song_window"])
-        lyrics, direction = song_window.guide(lyrics, margins)
-        prompt = f"{prompt}. {direction}"
+        # The CPU lead sees only the middle excerpt. Full-song timestamps would
+        # ask it for a second instrumental intro inside the singing window.
+        if task != "vocals" or not params.get("cpu_cover"):
+            lyrics, direction = song_window.guide(lyrics, margins)
+            prompt = f"{prompt}. {direction}"
         meta["song_window"] = margins.model_dump()
         notes.append("Intro/outro times are estimated guidance. Check the sung take by ear.")
     if task == "music":
@@ -542,6 +546,67 @@ def _run_acestep(
             f"is never altered). Fidelity sets the wording of the request ('{words}') and the "
             f"stem's level, {stem_level_db(fidelity):.1f} dB relative to the recording."
         )
+    cpu_home = os.environ.get("XSAMPLE_ACE_CPU_HOME")
+    if (
+        params.get("cpu_cover")
+        and cpu_home
+        and device == "cpu"
+        and task in ("music", "vocals")
+        and src_audio is not None
+    ):
+        home = Path(cpu_home)
+        python = home / ".venv/Scripts/python.exe"
+        helper = Path(__file__).resolve().parents[3] / "tools/ace_cpu.py"
+        if not home.is_absolute() or not python.is_file() or not helper.is_file():
+            raise AudioError("Invalid optional ACE-Step CPU installation")
+        progress(0.12, "Rendering reference with local ACE-Step 1.5 on CPU")
+        payload = {**request, "src_audio": str(src_audio)}
+        if ref_audio is not None:
+            payload["reference_audio"] = str(ref_audio)
+        stem = task == "vocals"
+        name = "cpu-vocals" if stem else "cpu-cover"
+        argv: list[str | Path] = [python, helper, work]
+        offset = 0
+        if stem:
+            # Limit the model context to the lyric window and restore the timeline afterwards.
+            from xsample.generation.song_window import Window
+
+            region = Window.model_validate(params["song_window"])
+            offset = round(region.start_s * MODEL_RATE)
+            stop = round(region.end_s * MODEL_RATE)
+            band, _ = sf.read(src_audio, start=offset, stop=stop, dtype="float32")
+            clip = work / "band-window.wav"
+            sf.write(clip, band, MODEL_RATE, subtype="PCM_24")
+            payload.update(
+                src_audio=str(clip), duration=len(band) / MODEL_RATE, lyrics=params["lyrics"]
+            )
+            payload.pop("track", None)
+            argv.append("vocals")
+        spec = work / f"{name}.json"
+        spec.write_text(json.dumps(payload), encoding="utf8")
+        try:
+            run_child(argv, cwd=home, cancelled=cancelled)
+        finally:
+            spec.unlink(missing_ok=True)
+        output = work / f"{name}.wav"
+        if stem:
+            import numpy as np
+
+            voice, rate = sf.read(output, dtype="float32", always_2d=True)
+            if rate != MODEL_RATE:
+                raise AudioError("Unexpected ACE-Step sample rate")
+            aligned = work / "aligned.wav"
+            sf.write(aligned, np.pad(voice, ((offset, 0), (0, 0))), rate, subtype="FLOAT")
+            output = aligned
+        meta["model"] = {
+            "name": "ACE-Step 1.5",
+            "dit": "acestep-v15-base" if stem else "acestep-v15-turbo",
+            "runtime": "ACE-Step Python CPU",
+            "license": runtime.ACESTEP_LICENSE,
+        }
+        meta["request"] = request
+        return output, "cpu", "base-python:cpu" if stem else "turbo-python:cpu"
+
     request["synth_model"] = dit
 
     names = [runtime.TEXT_ENCODER, runtime.VAE, dit] + ([runtime.LM] if use_lm else [])
