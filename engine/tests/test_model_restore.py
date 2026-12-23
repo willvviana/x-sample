@@ -100,6 +100,13 @@ def _sources(tmp_path: Path) -> Path:
     return folder.parent
 
 
+def test_recipe_path_is_literal() -> None:
+    values = {"python": "cache/{sandbox}/{out}/python", "out": "result"}
+    assert model_restore._expand("{python}", values) == values["python"]
+    with pytest.raises(ValueError, match="unresolved"):
+        model_restore._expand("{unknown}", values)
+
+
 def test_rebuild_without_approval_only_plans(
     tmp_path: Path, fake_manifest: model_manifest.Manifest
 ) -> None:
@@ -171,7 +178,7 @@ def test_real_recipes_resolve_every_placeholder(tmp_path: Path) -> None:
     for recipe in manifest.recipes:
         plan = model_restore.plan(recipe, manifest, tmp_path)
         flat = " ".join(" ".join(c) for c in plan.commands)
-        assert "{" not in flat.replace("{python}", "")  # every placeholder expanded
+        assert "{" not in flat.replace(str(tmp_path), "")  # every placeholder expanded
         assert plan.commands[0][:3] == ["uv", "venv", "--python"]
         tool = Path(next(a for a in plan.commands[-1] if a.endswith(".py")))
         assert tool.is_file(), tool

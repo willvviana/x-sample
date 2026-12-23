@@ -1,6 +1,19 @@
 # X-Sample
 
-Local-first AI music sample editor for Windows, designed for AMD GPUs via DirectML. Version **0.1.0** — status: **Phase 1** (projects, audio import, recording, waveform editing, sample export) on top of the Phase 0 foundation. No AI audio models are included yet. See `CLAUDE.md`, `docs/ROADMAP.md` and `docs/DECISIONS.md`.
+Local Windows music editor and production workspace. The development branch combines X-Sample’s multitrack editor with ECOA’s style catalog and access to its audio library. Optional engines run locally. See [architecture decisions](docs/DECISIONS.md) and [listening evaluations](docs/V030.md).
+
+## Start an R&B piano project
+
+1. Open **Create**. Choose **R&B piano · Backing** for an editable piano accompaniment at 90 BPM. Change tempo and key as needed. The preset uses song form, phrase dynamics and vocal focus. With Salamander installed it selects the sampled piano. Otherwise it uses the existing SoundFont renderer.
+2. For a stereo draft choose **R&B piano · Song**. Write your lyrics or choose a rhyme pattern and use **Write lyrics from the brief** with the local lyric model installed. Review rhyme, wording and timing. A style describes a voice and does not load a singer checkpoint.
+3. To mix the lead independently, use the backing workflow and add a separate lead. Arrange around the accepted vocal, audition the new take and compare with the original before accepting it. Listen for piano attacks covering consonants and fills crossing phrase boundaries.
+4. In the Editor, enable **Master export** and choose a loudness target. Check the reported result. The peak ceiling and limiting budget can prevent reaching the target. Fix masking on individual tracks before mastering.
+
+## Bring in samples
+
+- Record your microphone or system output with the Recorder. Start capture explicitly, then stop and save or discard. Use recordings you have rights to use.
+- From **Import audio → Browse ECOA library**, select a file and **Import a copy**. X-Sample reads media in `data/samples/*/sample.*`, `data/recordings` and `data/music/songs`. It leaves ECOA’s files and database untouched. Set `$env:ECOA_HOME = 'C:\dev\ecoa\ecoa'` before launching if you need to change the default home. Point it at the folder containing `data`.
+- On Sample, choose **Use as reference** for a local audio generation request. A stereo reference does not provide independent instrument controls.
 
 ## What works today
 
@@ -53,6 +66,6 @@ npm run test:e2e
 
 No other test downloads models, contacts the network or touches audio devices.
 
-## Limitations (Phase 1)
+## Limits
 
-See the Phase 1 section of `docs/ROADMAP.md`: previews instead of a live mixer, no drag-to-move clips or undo/redo yet, one project open at a time.
+The catalog works without ECOA installed. Audio import requires its files. ECOA chat, playlists, transcription and personal memory remain separate. Structured backing needs the local instrument runtime. Stereo generation and automatic lyrics need their respective ACE-Step components. Natural singing, rhyme accuracy and vocal separation require listening review. No studio-quality guarantee is implied.

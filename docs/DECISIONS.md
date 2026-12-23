@@ -443,3 +443,12 @@ Template:
 - Persistent per-model workers for interactive latency.
 - Plugin (VST3) hosting.
 - Automation lanes in the project model (volume/EQ over time), which would let the vocal-first dips stay editable (ADR-0034).
+
+## ADR-0035 — ECOA catalog and audio import in X-Sample
+
+Accepted for local integration. X-Sample owns projects, worker isolation, editing, capture and export. ECOA at bc0bd22 contributes its creation vocabulary and local recordings. Starting a second API would duplicate capture and generation and introduce a separate authentication boundary.
+
+- The UI snapshot in `ui/src/pages/ecoa.json` contains 676 distinct genre labels with suggested tempos, 565 instrument labels and 20 vocal descriptions from ECOA's `music.styles` collections. Labels are prompt suggestions. Only supported structured parts become editable instrument tracks. The R&B preset uses ECOA's 90 BPM default and the existing vocal-first arrangement. Switching between stereo and backing keeps the draft lyrics.
+- The authenticated library endpoint enumerates expected audio folders only on request. A selection identifies a relative path, size and modification time by digest. The server resolves the selection again and stages a bounded copy for the existing import worker. It rejects linked paths and stale IDs. No browser-supplied filesystem path, database migration, model download or external account is required. Existing X-Sample projects remain compatible. Song names are filenames, and ECOA notes, playlists and voice profiles stay private to ECOA.
+- Mastering is an export option with selectable integrated loudness and the existing peak protections. There is no single correct target for every arrangement. Compare vocal clarity at matched levels and check true peak after export.
+- Workflow references were Suno's public [custom lyrics](https://help.suno.com/en/articles/2415873) and [audio uploads](https://help.suno.com/en/articles/6141569) documentation. No Suno API, credentials, audio or model is used.

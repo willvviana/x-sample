@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -152,12 +153,11 @@ def _run(cmd: list[str], env: dict[str, str]) -> int:
 
 
 def _expand(arg: str, values: dict[str, str]) -> str:
-    out = arg
-    for key, value in values.items():
-        out = out.replace("{" + key + "}", value)
-    if "{" in out and "}" in out:
-        raise ValueError(f"unresolved placeholder in recipe argument {arg!r}")
-    return out
+    # Expand only the template. Windows sandbox paths can themselves contain braces.
+    try:
+        return re.sub(r"{([^{}]+)}", lambda m: values[m[1]], arg)
+    except KeyError as exc:
+        raise ValueError(f"unresolved placeholder in recipe argument {arg!r}") from exc
 
 
 def plan(recipe: Recipe, manifest: Manifest, work: Path, uv: str = "uv") -> RebuildPlan:

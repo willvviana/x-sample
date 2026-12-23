@@ -1,9 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
-export const E2E_PORT = 8766;
+export const E2E_PORT = Number(process.env.XSAMPLE_E2E_PORT ?? 8766);
 // A second, isolated engine for the workflows that need the development-only test
 // separators. The default engine (and the default application) keeps them disabled.
-export const SEPARATION_PORT = 8767;
+export const SEPARATION_PORT = E2E_PORT + 1;
 export const E2E_TOKEN = "e2e-token-not-secret-0123456789abcdef";
 
 const engine = (port: number, dataDir: string, flags: string) =>

@@ -1,3 +1,4 @@
+import ecoa from "./ecoa.json";
 import { useCallback, useEffect, useState } from "react";
 
 import type {
@@ -40,6 +41,8 @@ interface Brief {
   passage: string;
   theme: string;
   vocalStyle: string;
+  color: string;
+  rhyme: "natural" | "AABB" | "ABAB" | "free";
   /** Structured Composition in song form: introduction, verse, chorus, ending. */
   songForm: boolean;
   /** Played by phrase (engine: generation/performance.py, ADR-0032) instead of the composer's
@@ -68,6 +71,8 @@ const EMPTY: Brief = {
   passage: "Psalm 23",
   theme: "",
   vocalStyle: "",
+  color: "",
+  rhyme: "natural",
   songForm: false,
   phrased: false,
   sampledPiano: false,
@@ -122,6 +127,9 @@ function loadBrief(): Brief {
 function briefPrompt(brief: Brief): string {
   const parts = [brief.description.trim(), brief.genre.trim(), brief.mood.trim()];
   if (brief.instruments.length > 0) parts.push(brief.instruments.join(", ").toLowerCase());
+  if (brief.engine !== "composer" && brief.color.trim()) parts.push(brief.color.trim());
+  if (brief.vocals !== "none" && brief.direction === "none" && brief.vocalStyle.trim())
+    parts.push(brief.vocalStyle.trim());
   if (brief.tempo.trim()) parts.push(`${brief.tempo.trim()} bpm`);
   if (brief.key.trim()) parts.push(`in ${brief.key.trim()}`);
   if (brief.vocals === "lead") parts.push("lead vocal");
@@ -338,6 +346,37 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
 
       <section className="panel" aria-labelledby="brief-title">
         <h2 id="brief-title">Brief</h2>
+        <div className="row wrap">
+          {(["Backing", "Song"] as const).map((mode) => (
+            <button
+              type="button"
+              key={mode}
+              className="secondary"
+              onClick={() => {
+                setBrief((b) => ({
+                  ...b,
+                  genre: "R&B",
+                  tempo: String(ecoa.genres["R&B"]),
+                  mood: "Smooth groove, warm piano chords, leave melodic space for the singer",
+                  instruments: ["Piano"],
+                  color: "",
+                  engine: mode === "Backing" ? "composer" : "acestep",
+                  vocals: mode === "Backing" ? "none" : "lead",
+                  songForm: true,
+                  phrased: true,
+                  vocalFocus: true,
+                  sampledPiano: true,
+                }));
+              }}
+            >
+              R&amp;B piano · {mode}
+            </button>
+          ))}
+        </div>
+        <p className="small muted">
+          Backing creates an editable piano part with space for a lead. Song uses lyrics and a vocal
+          style for a stereo take. Both keep your draft lyrics.
+        </p>
         <form
           className="stack"
           onSubmit={(e) => {
@@ -444,6 +483,7 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
             <label>
               Genre
               <input
+                list="ecoa-genres"
                 value={brief.genre}
                 maxLength={80}
                 onChange={(e) => {
@@ -517,6 +557,11 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               </button>
             ))}
           </div>
+          <datalist id="ecoa-genres">
+            {Object.keys(ecoa.genres).map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
           <fieldset className="chips">
             <legend>Instruments</legend>
             {INSTRUMENTS.map(({ label }) => (
@@ -537,6 +582,24 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               </label>
             ))}
           </fieldset>
+          {!composer && (
+            <label>
+              Additional instrument (style prompt)
+              <input
+                list="ecoa-instruments"
+                maxLength={80}
+                value={brief.color}
+                onChange={(e) => {
+                  set("color", e.target.value);
+                }}
+              />
+              <datalist id="ecoa-instruments">
+                {ecoa.instruments.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            </label>
+          )}
           <label>
             Vocals
             <select
@@ -553,6 +616,42 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
           </label>
           {brief.vocals !== "none" && (
             <>
+              {brief.direction === "none" && (
+                <label>
+                  Rhyme in new lyrics
+                  <select
+                    value={brief.rhyme}
+                    onChange={(e) => {
+                      set("rhyme", e.target.value as Brief["rhyme"]);
+                    }}
+                  >
+                    <option value="natural">Natural rhymes</option>
+                    <option>AABB</option>
+                    <option>ABAB</option>
+                    <option value="free">Free verse</option>
+                  </select>
+                </label>
+              )}
+              {brief.direction === "none" && (
+                <label>
+                  Vocal style
+                  <input
+                    list="ecoa-voices"
+                    maxLength={120}
+                    value={brief.vocalStyle}
+                    onChange={(e) => {
+                      set("vocalStyle", e.target.value);
+                    }}
+                  />
+                  <datalist id="ecoa-voices">
+                    {Object.entries(ecoa.voices).map(([name, tags]) => (
+                      <option key={name} value={tags}>
+                        {name}
+                      </option>
+                    ))}
+                  </datalist>
+                </label>
+              )}
               <label>
                 Songwriting direction (optional)
                 <select
@@ -662,7 +761,12 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
                     setLyricsNote(undefined);
                     client
                       .writeLyrics(
-                        prompt,
+                        prompt.slice(0, 1940) +
+                          (brief.direction === "worship"
+                            ? ""
+                            : brief.rhyme === "free"
+                              ? ". Write free verse."
+                              : `. Use ${brief.rhyme} rhymes and short singable lines.`),
                         "en",
                         brief.direction === "worship"
                           ? {

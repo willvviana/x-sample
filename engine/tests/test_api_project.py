@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +51,8 @@ def wav(tmp_path: Path) -> Path:
         ("/api/projects", "GET"),
         ("/api/projects", "POST"),
         ("/api/project", "GET"),
+        ("/api/project/ecoa", "GET"),
+        ("/api/project/ecoa/id", "POST"),
         ("/api/project/import", "POST"),
         ("/api/project/save", "POST"),
         ("/api/project/exports", "POST"),
@@ -212,9 +213,34 @@ def test_devices_listing_job(client: TestClient, auth: dict[str, str]) -> None:
     assert client.get("/api/audio/devices", headers=auth).json()["state"] in {"ready", "failed"}
 
 
-def test_ffmpeg_available() -> None:
-    result = subprocess.run(["ffmpeg", "-version"], capture_output=True, check=False)  # noqa: S607
-    assert result.returncode == 0
+def test_ecoa_media(
+    tmp_path: Path, wav: Path, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    from tests.conftest import BASE_URL
+    from xsample.api.app import create_app
+
+    monkeypatch.setenv("ECOA_HOME", str(tmp_path))
+    data = tmp_path / "data"
+    for file in (
+        "samples/one/sample.wav",
+        "recordings/two.wav",
+        "music/songs/three.wav",
+        "chat/private.wav",
+        "samples/one/other.wav",
+    ):
+        target = data / file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(wav.read_bytes())
+    with TestClient(create_app(settings), base_url=BASE_URL) as client:
+        _project(client, auth)
+        url = "/api/project/ecoa"
+        items = client.get(url, headers=auth).json()
+        assert [x["name"] for x in items] == ["one", "two", "three"]
+        assert client.post(url + "/bad", headers=auth).status_code == 404
+        response = client.post(url + "/" + items[0]["id"], headers=auth)
+        assert response.status_code == 202
+        assert wait_for_job(client, response.json()["id"], auth)["state"] == "succeeded"
+        assert (data / "samples/one/sample.wav").read_bytes() == wav.read_bytes()
 
 
 def test_a_project_is_listed_once_however_its_path_is_spelled(

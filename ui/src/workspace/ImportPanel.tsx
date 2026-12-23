@@ -10,6 +10,8 @@ interface Props {
 
 export function ImportPanel({ client, disabled, apply }: Props) {
   const [mode, setMode] = useState<ChannelMode>("keep");
+  const [items, setItems] = useState<Awaited<ReturnType<EngineClient["ecoaLibrary"]>>>();
+  const [selected, select] = useState("");
   const input = useRef<HTMLInputElement>(null);
   return (
     <section className="panel" aria-labelledby="import-title" data-testid="import-panel">
@@ -50,6 +52,56 @@ export function ImportPanel({ client, disabled, apply }: Props) {
           }}
         />
       </label>
+      <div className="stack">
+        <button
+          type="button"
+          className="secondary"
+          disabled={disabled}
+          onClick={() => {
+            void apply(async () => {
+              const library = await client.ecoaLibrary();
+              setItems(library);
+              select(library[0]?.id ?? "");
+            });
+          }}
+        >
+          {items ? "Refresh ECOA library" : "Browse ECOA library"}
+        </button>
+        {items?.length === 0 && (
+          <p className="small muted">
+            No recordings, samples or songs found. Check ECOA_HOME and refresh after restarting the
+            engine.
+          </p>
+        )}
+        {items && items.length > 0 && (
+          <>
+            <label>
+              ECOA audio
+              <select
+                value={selected}
+                onChange={(e) => {
+                  select(e.target.value);
+                }}
+              >
+                {items.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.kind} · {item.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={disabled || !selected}
+              onClick={() => {
+                void apply(() => client.importEcoa(selected, mode));
+              }}
+            >
+              Import a copy
+            </button>
+          </>
+        )}
+      </div>
     </section>
   );
 }

@@ -608,6 +608,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/ecoa": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Ecoa Library */
+    get: operations["ecoa_library_api_project_ecoa_get"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/ecoa/{item_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Import Ecoa */
+    post: operations["import_ecoa_api_project_ecoa__item_id__post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/import": {
     parameters: {
       query?: never;
@@ -2411,6 +2445,15 @@ export interface components {
       version: string;
       /** Device */
       device: string;
+    };
+    /** Entry */
+    Entry: {
+      /** Id */
+      id: string;
+      /** Kind */
+      kind: string;
+      /** Name */
+      name: string;
     };
     /** Equaliser */
     Equaliser: {
@@ -5754,6 +5797,59 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["PlacementResult"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  ecoa_library_api_project_ecoa_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Entry"][];
+        };
+      };
+    };
+  };
+  import_ecoa_api_project_ecoa__item_id__post: {
+    parameters: {
+      query?: {
+        channels?: "keep" | "mono" | "stereo";
+      };
+      header?: never;
+      path: {
+        item_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobOut"];
         };
       };
       /** @description Validation Error */

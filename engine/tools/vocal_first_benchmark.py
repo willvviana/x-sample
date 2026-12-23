@@ -19,9 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shutil
-import stat
 import subprocess
 import time
 import uuid
@@ -45,17 +43,12 @@ TARGET = -23.0
 
 def copy_project(out: Path) -> Path:
     src, dst = default_projects_dir() / SOURCE, default_projects_dir() / COPY
+    # Never replace a prior listening project, even if it still has the default name.
     if dst.exists():
-        # Only a copy this tool made is replaced (never the source project).
-        made = json.loads((dst / "project.json").read_text("utf-8")).get("name") == COPY
-        if not made or dst == src:
-            raise SystemExit(f"{dst} exists and was not made by this tool")
-        # Imported sources are read-only on disk (ADR-0006).
-        shutil.rmtree(dst, onexc=lambda _f, path, _e: (os.chmod(path, stat.S_IWRITE),
-                                                      os.unlink(path)))  # fmt: skip
+        dst = dst.with_name(f"{COPY} {uuid.uuid4().hex[:8]}")
     shutil.copytree(src, dst)
     manifest = json.loads((dst / "project.json").read_text("utf-8"))
-    manifest["id"], manifest["name"] = uuid.uuid4().hex, COPY
+    manifest["id"], manifest["name"] = uuid.uuid4().hex, dst.name
     (dst / "project.json").write_text(json.dumps(manifest, indent=1), "utf-8")
     for leftover in ("project.json.bak", "project.json.undo"):
         (dst / leftover).unlink(missing_ok=True)
@@ -99,7 +92,7 @@ def main() -> None:
     args = ap.parse_args()
     out = args.out
     listening = out / "listening"
-    listening.mkdir(parents=True, exist_ok=True)
+    listening.mkdir(parents=True, exist_ok=False)
     root = copy_project(out)
     engine = start_engine(out, args.port)
     run = Run(f"http://127.0.0.1:{args.port}", out)

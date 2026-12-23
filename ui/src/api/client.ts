@@ -10,7 +10,6 @@ export type ProjectList = components["schemas"]["ProjectList"];
 export type Track = components["schemas"]["Track"];
 export type Clip = components["schemas"]["Clip"];
 export type RenderLevels = components["schemas"]["LevelsOut"];
-export type SampleItem = components["schemas"]["Sample"];
 export type AudioDevices = components["schemas"]["AudioDevices"];
 export type AudioDevice = components["schemas"]["AudioDevice"];
 export type Peaks = components["schemas"]["PeaksOut"];
@@ -37,7 +36,6 @@ export type AssistantPlanRequest = components["schemas"]["PlanRequest"];
 export type AssistantCapabilities = components["schemas"]["Capabilities"];
 export type AssistantAsk = components["schemas"]["AskOut"];
 export type AssistantAskRequest = components["schemas"]["AskRequest"];
-export type AssistantModelPlan = components["schemas"]["ModelPlan"];
 export type AssistantRun = components["schemas"]["RunStatus"];
 export type ReferenceSummary = components["schemas"]["ReferenceSummary"];
 
@@ -414,6 +412,16 @@ export class EngineClient {
   }
 
   // --- audio ---
+  ecoaLibrary() {
+    return this.request<components["schemas"]["Entry"][]>("/api/project/ecoa");
+  }
+
+  importEcoa(id: string, channels: ChannelMode) {
+    return this.request<Job>(`/api/project/ecoa/${encodeURIComponent(id)}?channels=${channels}`, {
+      method: "POST",
+    });
+  }
+
   async importFile(file: File, channels: ChannelMode): Promise<Job> {
     const query = new URLSearchParams({ filename: file.name, channels });
     const response = await this.raw(

@@ -14,7 +14,7 @@
     "lint": "eslint . --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "gen:api": "uv run --project ../engine xsample export-openapi openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts && prettier --write src/api/schema.d.ts",
+    "gen:api": "uv run --project ../engine python -m xsample.cli export-openapi openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts && prettier --write src/api/schema.d.ts",
     "test:e2e": "playwright test",
     "check": "npm run typecheck && npm run lint && npm run format:check"
   },

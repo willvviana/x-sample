@@ -199,6 +199,7 @@ export function Workspace({
   );
   const [together, setTogether] = useState(true);
   const [exportFormat, setExportFormat] = useState<ExportFormat>("wav");
+  const [targetLufs, setTargetLufs] = useState(-14);
   const [exportMaster, setExportMaster] = useState(false);
   const activeClip = useMemo(() => {
     if (!project) return undefined;
@@ -714,7 +715,7 @@ export function Workspace({
               </select>
               <label
                 className="check small"
-                title="Raises or lowers the export to -14 LUFS and keeps true peaks under -1 dBTP with a limiter when needed. The project is not changed."
+                title="Aims for the selected loudness and keeps true peaks under -1 dBTP with a limiter when needed. The project is not changed."
               >
                 <input
                   type="checkbox"
@@ -724,8 +725,25 @@ export function Workspace({
                   }}
                   data-testid="export-master"
                 />
-                Master to −14 LUFS
+                Master export
               </label>
+              {exportMaster && (
+                <label>
+                  Target loudness
+                  <select
+                    value={targetLufs}
+                    onChange={(e) => {
+                      setTargetLufs(Number(e.target.value));
+                    }}
+                  >
+                    {[-12, -14, -16, -18, -23].map((value) => (
+                      <option key={value} value={value}>
+                        {value} LUFS
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <button
                 type="button"
                 className="secondary"
@@ -739,7 +757,7 @@ export function Workspace({
                       name: `${project.name} ${exportMaster ? "master" : "mix"}`,
                       format: exportFormat,
                       subtype: exportFormat === "mp3" ? "MP3_320" : "PCM_24",
-                      ...(exportMaster ? { master_lufs: -14 } : {}),
+                      ...(exportMaster ? { master_lufs: targetLufs } : {}),
                     }),
                   );
                 }}

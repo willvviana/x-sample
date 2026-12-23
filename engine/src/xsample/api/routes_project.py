@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse
 from xsample.api import schemas
 from xsample.audio.peaks import SCALE, Pyramid, read_columns
 from xsample.audio.render import render_preview
-from xsample.project import layout, ops, release
+from xsample.project import ecoa, layout, ops, release
 from xsample.project.model import Project
 from xsample.project.store import ProjectError, ProjectNotFoundError
 from xsample.project.view import ProjectView
@@ -249,6 +250,30 @@ def build_router(state: EngineState) -> APIRouter:
 
     # --- import (streamed upload) -------------------------------------------------------------
 
+    home = Path(os.environ.get("ECOA_HOME") or r"C:\dev\ecoa\ecoa") / "data"
+
+    @api.get("/project/ecoa", tags=["audio"])
+    def ecoa_library() -> list[ecoa.Entry]:
+        return [entry for entry, _ in ecoa.library(home)]
+
+    @api.post(
+        "/project/ecoa/{item_id}", response_model=schemas.JobOut, status_code=202, tags=["audio"]
+    )
+    def import_ecoa(
+        item_id: str, channels: Literal["keep", "mono", "stereo"] = "keep"
+    ) -> dict[str, Any]:
+        root = svc.root()
+        for entry, path in ecoa.library(home):
+            if entry.id == item_id:
+                dest = svc.new_incoming_path(path.suffix.lower())
+                try:
+                    ecoa.stage(path, dest, settings.max_upload_bytes)
+                    return submit_import(root, dest, entry.name + path.suffix, channels)
+                except BaseException:
+                    dest.unlink(missing_ok=True)
+                    raise
+        raise HTTPException(404, "Refresh the ECOA library and select an available recording.")
+
     @api.post("/project/import", response_model=schemas.JobOut, status_code=202, tags=["audio"])
     async def import_audio(
         request: Request,
@@ -278,6 +303,9 @@ def build_router(state: EngineState) -> APIRouter:
         if written == 0:
             dest.unlink(missing_ok=True)
             raise ProjectError("The file is empty")
+        return submit_import(root, dest, name, channels)
+
+    def submit_import(root: Path, dest: Path, name: str, channels: str) -> dict[str, Any]:
         rate = svc.view_required().sample_rate
         job = state.jobs.submit(
             "import_audio",

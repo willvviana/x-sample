@@ -360,3 +360,24 @@ test("Create offers an optional worship songwriting direction from the engine's 
   await expect(page.getByTestId("create-worship")).toHaveCount(0);
   expect(consoleErrors).toEqual([]);
 });
+
+test("ECOA piano presets keep draft lyrics and separate backing from a stereo song", async ({
+  page,
+  consoleErrors,
+}) => {
+  await projectWithTone(page, `Piano ${String(Date.now())}`);
+  await page.getByTestId("tab-create").click();
+  const song = page.getByRole("button", { name: "R&B piano · Song" });
+  await song.click();
+  await expect(page.getByTestId("create-vocals")).toHaveValue("lead");
+  await page.getByLabel("Rhyme in new lyrics").selectOption("ABAB");
+  await page.getByTestId("create-lyrics").fill("Draft only");
+  await page.getByRole("button", { name: "R&B piano · Backing" }).click();
+  await expect(page.getByTestId("create-tempo")).toHaveValue("90");
+  await expect(page.getByTestId("create-vocal-focus")).toBeChecked();
+  await expect(page.getByTestId("create-phrased")).toBeChecked();
+  await song.click();
+  await expect(page.getByTestId("create-lyrics")).toHaveValue("Draft only");
+  await expect(page.getByLabel("Rhyme in new lyrics")).toHaveValue("ABAB");
+  expect(consoleErrors).toEqual([]);
+});
