@@ -40,6 +40,10 @@ WORSHIP_STYLES: dict[str, dict[str, Any]] = {
 
 # Passage -> (theme, images to draw on), in this project's own words (no translation quoted).
 PASSAGES: dict[str, dict[str, str]] = {
+    "Psalm 71": {
+        "theme": "lifelong trust, renewed hope and passing faith to the next generation",
+        "images": "a rock of refuge, care from birth to gray hair, singing hope to children",
+    },
     "Psalm 23": {
         "theme": "God's guidance and care",
         "images": "a shepherd who leads and provides, rest by quiet water, being restored, "

@@ -351,7 +351,8 @@ test("Create offers an optional worship songwriting direction from the engine's 
   await expect(style.locator("option", { hasText: "Christian R&B" })).toHaveCount(1);
   await style.selectOption("christian_rnb");
   await expect(page.getByTestId("create-passage")).toHaveValue("Psalm 23");
-  await expect(page.locator("#create-passages option")).toHaveCount(6);
+  await expect(page.locator("#create-passages option")).toHaveCount(7);
+  await expect(page.locator('#create-passages option[value="Psalm 71"]')).toHaveCount(1);
   await expect(page.getByTestId("create-worship")).toContainText("no Bible translation is");
   // No language model in the e2e engine: writing lyrics is not offered.
   await expect(page.getByTestId("create-write-lyrics")).toBeDisabled();
@@ -379,5 +380,25 @@ test("ECOA piano presets keep draft lyrics and separate backing from a stereo so
   await song.click();
   await expect(page.getByTestId("create-lyrics")).toHaveValue("Draft only");
   await expect(page.getByLabel("Rhyme in new lyrics")).toHaveValue("ABAB");
+  expect(consoleErrors).toEqual([]);
+});
+
+test("Create loads project lyrics with the full reference at 80 percent", async ({
+  page,
+  consoleErrors,
+}) => {
+  await projectWithTone(page, `Sample ${String(Date.now())}`);
+  const result = await page.request.put("/api/project/lyrics", {
+    headers: AUTH,
+    data: { text: "[Verse]\nDraft only" },
+  });
+  expect(result.ok()).toBeTruthy();
+  await page.reload();
+  await page.getByTestId("tab-create").click();
+  await page.getByRole("button", { name: /Replace brief with project lyrics/ }).click();
+  await expect(page.getByTestId("create-fidelity")).toHaveValue("80");
+  await expect(page.getByTestId("create-lyrics")).toHaveValue("[Verse]\nDraft only");
+  await expect(page.getByLabel("Subgenre")).toHaveValue("Contemporary R&B");
+  await page.getByLabel(/Separate lead over/).check();
   expect(consoleErrors).toEqual([]);
 });

@@ -226,6 +226,9 @@ export function SamplePage({
                     >
                       Use as reference
                     </button>
+                    {source.media && (
+                      <Transcript key={source.id} client={client} source={source.id} />
+                    )}
                     {cut && (
                       <span className="muted small">
                         Listening covers the first {AUDITION_LIMIT_S} seconds.
@@ -310,5 +313,79 @@ function SourceWave(props: { client: EngineClient; project: ProjectView; source:
       <canvas ref={canvas} width={Math.max(1, width)} height={WAVE_HEIGHT} aria-hidden="true" />
       {loaded.failure && <span className="muted small">Waveform unavailable</span>}
     </div>
+  );
+}
+
+function Transcript({ client, source }: { client: EngineClient; source: string }) {
+  const [job, setJob] = useState<Job>();
+  const [error, setError] = useState("");
+  const [language, setLanguage] = useState<"en" | "pt">("en");
+  const [sending, setSending] = useState(false);
+  const active = job && !["succeeded", "failed", "cancelled"].includes(job.state);
+  const fail = (e: unknown) => {
+    setError(e instanceof Error ? e.message : String(e));
+  };
+  useEffect(() => {
+    if (!job || !active) return;
+    const timer = window.setTimeout(() => {
+      client.jobStatus(job.id).then(setJob, fail);
+    }, 1000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [job, active, client]);
+  const transcript = job?.result?.text;
+  return (
+    <details>
+      <summary>Transcribe recording</summary>
+      <p className="small muted">
+        Offline Whisper · up to 10 minutes. Check the text before using it.
+      </p>
+      <select
+        aria-label="Recording language"
+        disabled={sending || Boolean(active)}
+        value={language}
+        onChange={(e) => {
+          setLanguage(e.target.value === "pt" ? "pt" : "en");
+        }}
+      >
+        <option value="en">English</option>
+        <option value="pt">Português</option>
+      </select>
+      <button
+        type="button"
+        disabled={sending || Boolean(active)}
+        onClick={() => {
+          setError("");
+          setSending(true);
+          client
+            .transcribe(source, language)
+            .then(setJob, fail)
+            .finally(() => {
+              setSending(false);
+            });
+        }}
+      >
+        Transcribe locally
+      </button>
+      {active && (
+        <button
+          type="button"
+          onClick={() => {
+            client.cancelJob(job.id).then(setJob, fail);
+          }}
+        >
+          Cancel transcription
+        </button>
+      )}
+      {(error || job?.error) && <p role="alert">{error || job?.error}</p>}
+      {typeof transcript === "string" && (
+        <textarea
+          aria-label="Estimated transcript"
+          value={transcript || "No speech detected."}
+          readOnly
+        />
+      )}
+    </details>
   );
 }

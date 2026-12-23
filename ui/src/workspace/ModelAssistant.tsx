@@ -38,6 +38,8 @@ const KIND_NOTE: Record<string, string> = {
  */
 export function ModelAssistant({ client, playhead, selection, onChanged }: Props) {
   const [caps, setCaps] = useState<AssistantCapabilities>();
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<string[]>();
   const [text, setText] = useState("");
   const [answer, setAnswer] = useState<AssistantAsk>();
   const [skip, setSkip] = useState<Set<number>>(new Set());
@@ -139,6 +141,46 @@ export function ModelAssistant({ client, playhead, selection, onChanged }: Props
             : `The local language model is not installed: ${caps.model.problem ?? ""}`}
         </p>
       )}
+      <details>
+        <summary>Search ECOA notes</summary>
+        <label>
+          Find a saved idea
+          <input
+            maxLength={120}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setHits(undefined);
+            }}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={query.trim().length < 2}
+          onClick={() => {
+            client.searchNotes(query).then(setHits, fail);
+          }}
+        >
+          Search locally
+        </button>
+        {hits?.length === 0 && <p>No matching notes.</p>}
+        {hits?.map((hit, i) => (
+          <p key={i}>
+            {hit}{" "}
+            {available && (
+              <button
+                type="button"
+                disabled={hit.length + text.length + 1 > 1000}
+                onClick={() => {
+                  setText((text + " " + hit).trim());
+                }}
+              >
+                Append to request
+              </button>
+            )}
+          </p>
+        ))}
+      </details>
       {available && (
         <form
           className="row llm-request"

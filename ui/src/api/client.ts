@@ -412,6 +412,22 @@ export class EngineClient {
   }
 
   // --- audio ---
+  searchNotes(query: string): Promise<string[]> {
+    return this.post("/api/project/ecoa/notes/search", query);
+  }
+  songWindow(id: string, seconds: number) {
+    return this.request<components["schemas"]["Window"] | null>(
+      `/api/project/sources/${encodeURIComponent(id)}/song-window?seconds=${String(seconds)}`,
+    );
+  }
+  transcribe(id: string, language: "en" | "pt"): Promise<Job> {
+    return this.post(
+      `/api/project/sources/${encodeURIComponent(id)}/transcribe?language=${language}`,
+    );
+  }
+  jobStatus(id: string): Promise<Job> {
+    return this.request(`/api/jobs/${encodeURIComponent(id)}`);
+  }
   ecoaLibrary() {
     return this.request<components["schemas"]["Entry"][]>("/api/project/ecoa");
   }

@@ -358,6 +358,26 @@ def _run(
             "key": params.get("keyscale"),
         }
         meta["place_at"] = int(comp["place_at"])
+    elif task == "vocals" and params.get("song_window"):
+        from xsample.generation.song_window import Window
+
+        window = Window.model_validate(params["song_window"])
+        assert source is not None
+        riding = []
+        resampled = vocals.gate_and_level(
+            resampled,
+            source,
+            work / "gated.wav",
+            [(window.start_s, window.end_s)],
+            vocals.BACKING_LEVEL_LU
+            if params.get("vocal_kind") == "backing"
+            else vocals.LEAD_LEVEL_LU,
+            ride_report=riding,
+            strict_edges=True,
+        )
+        meta["level_ride"] = riding
+        meta["fidelity_mapping"] = "Original backing unchanged. Vocal level follows active phrases."
+        target_rms = target_peak = None
     out = folder / TAKE_AUDIO
     measurements = post.finish_take(
         resampled,
@@ -439,6 +459,14 @@ def _run_acestep(
         post.ffmpeg_convert(path, dst, MODEL_RATE, "pcm_s16le", cancelled, max_seconds)
         return dst
 
+    if lyrics and params.get("song_window"):
+        from xsample.generation import song_window
+
+        margins = song_window.Window.model_validate(params["song_window"])
+        lyrics, direction = song_window.guide(lyrics, margins)
+        prompt = f"{prompt}. {direction}"
+        meta["song_window"] = margins.model_dump()
+        notes.append("Intro/outro times are estimated guidance. Check the sung take by ear.")
     if task == "music":
         vocal = bool(lyrics)
         request.update(

@@ -290,6 +290,27 @@ def assistant_plan(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     return llm.plan_with_model(params, lambda f, m: ctx.progress(f, m), ctx.cancelled)
 
 
+def transcribe_source(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
+    from pathlib import Path
+
+    from xsample.audio.transcript import transcribe
+
+    def check() -> None:
+        if ctx.cancelled():
+            raise TaskCancelledError()
+
+    return {
+        "text": transcribe(
+            Path(params["data_dir"]),
+            Path(params["media"]),
+            params["seconds"],
+            params["language"],
+            ctx.progress,
+            check,
+        )
+    }
+
+
 def write_lyrics(ctx: TaskContext, params: dict[str, Any]) -> dict[str, Any]:
     from xsample.generation import job as generation_job
 
@@ -413,6 +434,7 @@ TASKS: dict[str, TaskFn] = {
     "separate_audio": separate_audio,
     "generate_audio": generate_audio,
     "compose_music": compose_music,
+    "transcribe_source": transcribe_source,
     "write_lyrics": write_lyrics,
     "assistant_plan": assistant_plan,
     "test.steps": test_steps,

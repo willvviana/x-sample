@@ -19,6 +19,7 @@ class Entry(BaseModel):
 def library(root: Path) -> Iterator[tuple[Entry, Path]]:
     root = root.resolve()
     for kind, pattern in (
+        ("Playlist", "knowledge/projects/*/songs/*"),
         ("Sample", "samples/*/sample.*"),
         ("Recording", "recordings/*"),
         ("Song", "music/songs/*"),
@@ -32,6 +33,8 @@ def library(root: Path) -> Iterator[tuple[Entry, Path]]:
             stat = path.stat()
             key = f"{path.relative_to(root)}:{stat.st_size}:{stat.st_mtime_ns}"
             name = path.parent.name if kind == "Sample" else path.stem
+            if kind == "Playlist":
+                name = f"{path.parent.parent.name} - {name}"
             yield Entry(id=hashlib.sha256(key.encode()).hexdigest(), kind=kind, name=name), path
 
 
@@ -45,3 +48,23 @@ def stage(path: Path, dest: Path, limit: int) -> None:
             target.write(block)
     if not size:
         raise ProjectError("The ECOA file is empty")
+
+
+def excerpts(root: Path, query: str) -> list[str]:
+    """Return only explicitly requested excerpts. Never inject note text into a model."""
+    hits: list[str] = []
+    base = root.resolve() / "knowledge" / "notes"
+    if not base.is_dir() or base.resolve() != base or len(query.strip()) < 2:
+        return hits
+    for path in base.rglob("*"):
+        if path.suffix.lower() not in {".md", ".txt", ".markdown"} or path.resolve() != path:
+            continue
+        if not path.is_file() or path.stat().st_size > 256 * 1024:
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if query.strip().casefold() in line.casefold():
+                hits.append(line.strip()[:400])
+                if len(hits) == 8:
+                    return hits
+                break
+    return hits

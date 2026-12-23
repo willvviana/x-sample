@@ -29,6 +29,7 @@ from xsample.generation import (
     composer,
     instruments,
     runtime,
+    song_window,
     songwriting,
 )
 from xsample.generation import job as generation_job
@@ -59,6 +60,7 @@ class _Req(BaseModel):
 
 
 class GenerationRequest(_Req):
+    protect_edges: bool | None = None
     task: Task
     engine: Literal["acestep", "arranger"] | None = None
     prompt: str = Field("", max_length=2000)
@@ -381,7 +383,7 @@ def build_generation_router(state: EngineState) -> APIRouter:
             out.append(view(snap))
         return out
 
-    def analysis_of(root: Path, project: Project, source: Source) -> Any | None:
+    def analysis_result(root: Path, source: Source) -> AnalysisResult | None:
         """The newest analysis of a source with the user's corrections applied, if any."""
         folder = root / layout.ANALYSIS_RESULTS / source.id
         try:
@@ -395,8 +397,30 @@ def build_generation_router(state: EngineState) -> APIRouter:
                 continue
             if source.media is not None and result.media_sha256 != source.media.pcm_sha256:
                 continue
-            return effective(result, project.analysis.get(source.id, AnalysisCorrections()))
+            return result
         return None
+
+    def analysis_of(root: Path, project: Project, source: Source) -> Any | None:
+        result = analysis_result(root, source)
+        return (
+            effective(result, project.analysis.get(source.id, AnalysisCorrections()))
+            if result
+            else None
+        )
+
+    @api.get("/project/sources/{source_id}/song-window", tags=["generation"])
+    def window(source_id: str, seconds: float) -> song_window.Window | None:
+        def read(root: Path, project: Project) -> song_window.Window | None:
+            try:
+                source = project.source(source_id)
+            except KeyError:
+                raise ProjectNotFoundError("Unknown recording") from None
+            result = analysis_result(root, source)
+            if not result:
+                return None
+            return song_window.estimate(result, seconds)
+
+        return svc.read(read)
 
     # --- capabilities -----------------------------------------------------------------------
 
@@ -649,6 +673,13 @@ def build_generation_router(state: EngineState) -> APIRouter:
                 audio_seconds = min(req.duration_s, ref.media.frames / rate)
                 params["duration_s"] = max(5.0, audio_seconds)
                 hints(analysis)
+                if req.protect_edges and params["lyrics"]:
+                    margins = window(ref.id, params["duration_s"])
+                    if margins is None:
+                        raise ProjectError(
+                            "Analyze the sample first or turn off the intro/outro guide"
+                        )
+                    params["song_window"] = margins.model_dump()
                 label = "Music after a reference"
         else:
             if not req.source_id:
@@ -702,6 +733,11 @@ def build_generation_router(state: EngineState) -> APIRouter:
             elif req.task == "vocals":
                 if not req.lyrics.strip():
                     raise ProjectError("Write or generate the lyrics to sing first")
+                if req.protect_edges:
+                    margins = window(src.id, audio_seconds)
+                    if margins is None:
+                        raise ProjectError("Analyze the recording first to guide the lead")
+                    params["song_window"] = margins.model_dump()
                 params["vocal_kind"] = req.vocal_kind
                 label = "Background vocals" if req.vocal_kind == "backing" else "Lead vocals"
             else:

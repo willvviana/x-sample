@@ -173,6 +173,7 @@ class GenerateParams(_Params):
     source_frames: int | None = Field(None, gt=0)
     source_rms: float | None = Field(None, ge=0.0)
     reference_source_id: str | None = Field(None, pattern=r"^src_[0-9a-f]{12}$")
+    song_window: dict[str, float | str] | None = None
     reference_media_path: str | None = Field(None, max_length=300)
     context_path: str | None = Field(None, max_length=300)
     bpm: int | None = Field(None, ge=30, le=300)
@@ -268,6 +269,13 @@ class ComposeParams(_Params):
         default_factory=dict
     )
     sample_rate: int = Field(ge=8000, le=192000)
+
+
+class TranscriptParams(_Params):
+    data_dir: str
+    media: str
+    seconds: float = Field(gt=0, le=600)
+    language: Literal["en", "pt"]
 
 
 class LyricsParams(_Params):
@@ -527,6 +535,13 @@ KINDS: dict[str, JobKind] = {
         public=False,
         timeout_s=lambda p: 600.0 + 3.0 * float(getattr(p, "duration_s", 0.0)),
         cancel_latency_s=lambda _: 3.0,
+    ),
+    "transcribe_source": JobKind(
+        TranscriptParams,
+        lambda _: False,
+        est_ram_bytes=lambda _: 3 * GiB,
+        public=False,
+        timeout_s=lambda _: 1800.0,
     ),
     "write_lyrics": JobKind(
         LyricsParams,

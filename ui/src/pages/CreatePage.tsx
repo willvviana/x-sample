@@ -28,6 +28,7 @@ interface Brief {
   title: string;
   engine: EngineChoice;
   genre: string;
+  subgenre: string;
   mood: string;
   tempo: string;
   key: string;
@@ -59,6 +60,7 @@ const EMPTY: Brief = {
   title: "",
   engine: "auto",
   genre: "",
+  subgenre: "",
   mood: "",
   tempo: "",
   key: "",
@@ -125,7 +127,12 @@ function loadBrief(): Brief {
 
 /** The text the engine is given: the description plus the brief's other fields, in words. */
 function briefPrompt(brief: Brief): string {
-  const parts = [brief.description.trim(), brief.genre.trim(), brief.mood.trim()];
+  const parts = [
+    brief.description.trim(),
+    brief.genre.trim(),
+    brief.subgenre.trim(),
+    brief.mood.trim(),
+  ];
   if (brief.instruments.length > 0) parts.push(brief.instruments.join(", ").toLowerCase());
   if (brief.engine !== "composer" && brief.color.trim()) parts.push(brief.color.trim());
   if (brief.vocals !== "none" && brief.direction === "none" && brief.vocalStyle.trim())
@@ -259,6 +266,27 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
   const anyAvailable = canCompose || canGenerate;
   const limit = composer ? 600 : 480;
   const seconds = Math.max(composer ? 10 : 5, Math.min(limit, Number(brief.seconds) || 30));
+  const [windowInfo, setWindowInfo] = useState<Awaited<ReturnType<EngineClient["songWindow"]>>>();
+  const [solo, setSolo] = useState(false);
+  const separate = solo && brief.vocals === "lead" && !!usableReference && !composer;
+  const guideSeconds = separate ? 480 : seconds;
+  const [protect, setProtect] = useState(true);
+  useEffect(() => {
+    setWindowInfo(undefined);
+    if (!usableReference || !wantsVocals || composer) return;
+    let stale = false;
+    void client.songWindow(usableReference, guideSeconds).then(
+      (info) => {
+        if (!stale) setWindowInfo(info);
+      },
+      () => {
+        if (!stale) setWindowInfo(null);
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [client, usableReference, guideSeconds, wantsVocals, composer, project?.revision]);
   const needsLyrics = !composer && wantsVocals && !brief.lyrics.trim();
   const chosen = INSTRUMENTS.filter((i) => brief.instruments.includes(i.label));
   const notComposable = chosen.filter((i) => !i.composer).map((i) => i.label);
@@ -299,7 +327,8 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
           });
         }
         return client.startGeneration({
-          task: "music",
+          task: separate ? "vocals" : "music",
+          source_id: separate ? usableReference : null,
           engine: "acestep",
           prompt,
           lyrics: brief.vocals === "none" ? "" : brief.lyrics,
@@ -308,7 +337,8 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
           duration_s: seconds,
           fidelity: fidelity / 100,
           backend: "auto",
-          reference_source_id: usableReference ?? null,
+          reference_source_id: separate ? null : (usableReference ?? null),
+          protect_edges: Boolean(windowInfo && protect && wantsVocals && usableReference),
         });
       })
       .then((job) => {
@@ -346,6 +376,41 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
 
       <section className="panel" aria-labelledby="brief-title">
         <h2 id="brief-title">Brief</h2>
+        {project?.lyrics && project.sources.length === 1 && project.sources[0]?.media && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              const src = project.sources[0];
+              if (!src?.media) return;
+              const ref = {
+                sourceId: src.id,
+                projectId: project.id,
+                projectName: project.name,
+                name: src.original_name,
+              };
+              storeReference(ref);
+              setReference(ref);
+              setFidelity(80);
+              setSolo(false);
+              setProtect(true);
+              setBrief({
+                ...EMPTY,
+                title: project.name,
+                description:
+                  "Warm piano chords supporting a single soulful singer, restrained fills between phrases, clean natural sound",
+                engine: "acestep",
+                genre: "R&B",
+                subgenre: "Contemporary R&B",
+                vocals: "lead",
+                lyrics: project.lyrics,
+                seconds: String(Math.min(480, src.media.frames / project.sample_rate)),
+              });
+            }}
+          >
+            Replace brief with project lyrics + sample · R&amp;B · 80%
+          </button>
+        )}
         <div className="row wrap">
           {(["Backing", "Song"] as const).map((mode) => (
             <button
@@ -557,6 +622,18 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
               </button>
             ))}
           </div>
+          <label>
+            Subgenre
+            <input
+              list="ecoa-genres"
+              maxLength={60}
+              value={brief.subgenre}
+              onChange={(e) => {
+                set("subgenre", e.target.value);
+              }}
+              placeholder="Contemporary R&B"
+            />
+          </label>
           <datalist id="ecoa-genres">
             {Object.keys(ecoa.genres).map((name) => (
               <option key={name} value={name} />
@@ -909,6 +986,37 @@ export function CreatePage({ client, project, onNavigate, onChanged }: Props) {
           <div className="stack" data-testid="create-reference">
             <p>
               <strong>{reference.name}</strong>
+              {usableReference && brief.vocals === "lead" && !composer && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={solo}
+                    onChange={(e) => {
+                      setSolo(e.target.checked);
+                    }}
+                  />
+                  Separate lead over the unchanged full sample. Style applies to singing only.
+                </label>
+              )}
+              {windowInfo && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={protect}
+                    onChange={(e) => {
+                      setProtect(e.target.checked);
+                    }}
+                  />
+                  Guide vocals from {windowInfo.start_s} to {windowInfo.end_s} s.{" "}
+                  {windowInfo.evidence}. Check the take by ear.
+                </label>
+              )}
+              {windowInfo === null && (
+                <p className="small muted">
+                  No reliable vocal window. Analyze the sample or mark instrumental sections in your
+                  lyrics.
+                </p>
+              )}
               <br />
               <span className="muted small">from project {reference.projectName}</span>
             </p>

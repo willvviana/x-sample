@@ -424,7 +424,8 @@ def ride(voice: Path, band: Path, level_lu: float, cuts: list[float], frames: in
 def gate_and_level(raw: Path, backing: Path, dst: Path, ranges: list[tuple[float, float]],
                    level_lu: float, edges_report: list[dict[str, Any]] | None = None,
                    ride_report: list[dict[str, Any]] | None = None,
-                   section_edges: list[float] | None = None) -> Path:  # fmt: skip
+                   section_edges: list[float] | None = None, *,
+                   strict_edges: bool = False) -> Path:  # fmt: skip
     """The vocal silenced outside `ranges`, each phrase ridden to `level_lu` from the backing
     in loudness (`ride`), its peak never above `PEAK` (the composer's band peaks at -3 dBFS:
     the two together must not clip). Whole-file reads: a song is minutes long."""
@@ -432,7 +433,12 @@ def gate_and_level(raw: Path, backing: Path, dst: Path, ranges: list[tuple[float
     back_rate = sf.info(str(backing)).samplerate
     if back_rate != rate:
         raise LyricsError("The backing and the vocal have different sample rates")
-    edges, rows = phrase_ranges(audio.T, rate, ranges)
+    if strict_edges:
+        # gate() closes over 80 ms after the end marker. Keep that fade inside the window.
+        edges = [(a, max(a, b - 0.08)) for a, b in ranges if b - a > 0.08]
+        rows: list[dict[str, Any]] = []
+    else:
+        edges, rows = phrase_ranges(audio.T, rate, ranges)
     if edges_report is not None:
         edges_report.extend(rows)
     # The edges sit on the voice's rests now: short fades, no extra tail.

@@ -9,6 +9,12 @@ Local Windows music editor and production workspace. The development branch comb
 3. To mix the lead independently, use the backing workflow and add a separate lead. Arrange around the accepted vocal, audition the new take and compare with the original before accepting it. Listen for piano attacks covering consonants and fills crossing phrase boundaries.
 4. In the Editor, enable **Master export** and choose a loudness target. Check the reported result. The peak ceiling and limiting budget can prevent reaching the target. Fix masking on individual tracks before mastering.
 
+## Use a sample with a vocal
+
+- Open a project with one source and saved lyrics. In Create, **Replace brief with project lyrics + sample · R&B · 80%** loads the full sample up to eight minutes. This replaces the browser brief. Edit genre and subgenre or remove the reference for a fresh generation. Choose Psalm 71 under the worship direction for new lyrics inspired by that passage.
+- Analyze the sample first. A timing guide appears when there is enough level and beat evidence. Check the suggested vocal window by ear. A stereo take can ignore section cues. **Separate lead** uses the existing backing unchanged and can fade the isolated vocal inside the estimated window. Review any cut words before accepting a take.
+- The Sample page transcribes saved recordings in English or Portuguese with the optional local Whisper runtime. Search ECOA notes from Assistant and append selected excerpts only after reading them. The import browser also reads playlist audio copies.
+
 ## Bring in samples
 
 - Record your microphone or system output with the Recorder. Start capture explicitly, then stop and save or discard. Use recordings you have rights to use.
@@ -68,4 +74,4 @@ No other test downloads models, contacts the network or touches audio devices.
 
 ## Limits
 
-The catalog works without ECOA installed. Audio import requires its files. ECOA chat, playlists, transcription and personal memory remain separate. Structured backing needs the local instrument runtime. Stereo generation and automatic lyrics need their respective ACE-Step components. Natural singing, rhyme accuracy and vocal separation require listening review. No studio-quality guarantee is implied.
+The catalog works without ECOA installed. Audio import requires its files. ECOA live transcription, playlist editing, chat history and automatic memory remain separate. Structured backing needs the local instrument runtime. Stereo generation and automatic lyrics need their respective ACE-Step components. Natural singing, rhyme accuracy and vocal separation require listening review. No studio-quality guarantee is implied.

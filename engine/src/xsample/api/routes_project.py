@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import soundfile as sf
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 
 from xsample.api import schemas
@@ -251,6 +251,33 @@ def build_router(state: EngineState) -> APIRouter:
     # --- import (streamed upload) -------------------------------------------------------------
 
     home = Path(os.environ.get("ECOA_HOME") or r"C:\dev\ecoa\ecoa") / "data"
+
+    @api.post("/project/ecoa/notes/search", tags=["audio"])
+    def ecoa_notes(query: str = Body(min_length=2, max_length=120)) -> list[str]:
+        return ecoa.excerpts(home, query)
+
+    @api.post(
+        "/project/sources/{source_id}/transcribe",
+        response_model=schemas.JobOut,
+        status_code=202,
+        tags=["audio"],
+    )
+    def transcript(source_id: str, language: Literal["en", "pt"] = "en") -> dict[str, Any]:
+        def params(root: Path, project: Project) -> dict[str, Any]:
+            try:
+                media = project.source(source_id).media
+            except KeyError:
+                raise ProjectNotFoundError("Unknown source") from None
+            if not media or media.frames > 600 * project.sample_rate:
+                raise ProjectError("Choose an available recording of up to ten minutes")
+            return {
+                "media": str(layout.resolve_inside(root, media.path)),
+                "seconds": media.frames / project.sample_rate,
+                "language": language,
+                "data_dir": str(settings.data_dir),
+            }
+
+        return state.jobs.submit("transcribe_source", svc.read(params)).snapshot()
 
     @api.get("/project/ecoa", tags=["audio"])
     def ecoa_library() -> list[ecoa.Entry]:

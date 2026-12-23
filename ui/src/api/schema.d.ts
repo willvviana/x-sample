@@ -608,6 +608,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/project/ecoa/notes/search": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Ecoa Notes */
+    post: operations["ecoa_notes_api_project_ecoa_notes_search_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/sources/{source_id}/transcribe": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Transcript */
+    post: operations["transcript_api_project_sources__source_id__transcribe_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/project/ecoa": {
     parameters: {
       query?: never;
@@ -1191,6 +1225,23 @@ export interface paths {
      * @description Run planned steps as one edit (all or nothing) and report what the project now says.
      */
     post: operations["run_api_assistant_run_post"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/project/sources/{source_id}/song-window": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Window */
+    get: operations["window_api_project_sources__source_id__song_window_get"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2651,6 +2702,8 @@ export interface components {
     };
     /** GenerationRequest */
     GenerationRequest: {
+      /** Protect Edges */
+      protect_edges?: boolean | null;
       /**
        * Task
        * @enum {string}
@@ -4607,6 +4660,17 @@ export interface components {
        */
       backend: "auto" | "vulkan" | "cpu";
     };
+    /** Window */
+    Window: {
+      /** Start S */
+      start_s: number;
+      /** End S */
+      end_s: number;
+      /** Duration S */
+      duration_s: number;
+      /** Evidence */
+      evidence: string;
+    };
   };
   responses: never;
   parameters: never;
@@ -5810,6 +5874,72 @@ export interface operations {
       };
     };
   };
+  ecoa_notes_api_project_ecoa_notes_search_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": string[];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  transcript_api_project_sources__source_id__transcribe_post: {
+    parameters: {
+      query?: {
+        language?: "en" | "pt";
+      };
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["JobOut"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   ecoa_library_api_project_ecoa_get: {
     parameters: {
       query?: never;
@@ -6865,6 +6995,39 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Report"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  window_api_project_sources__source_id__song_window_get: {
+    parameters: {
+      query: {
+        seconds: number;
+      };
+      header?: never;
+      path: {
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Window"] | null;
         };
       };
       /** @description Validation Error */

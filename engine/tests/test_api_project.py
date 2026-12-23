@@ -52,6 +52,9 @@ def wav(tmp_path: Path) -> Path:
         ("/api/projects", "POST"),
         ("/api/project", "GET"),
         ("/api/project/ecoa", "GET"),
+        ("/api/project/ecoa/notes/search", "POST"),
+        ("/api/project/sources/bad/transcribe", "POST"),
+        ("/api/project/sources/bad/song-window?seconds=30", "GET"),
         ("/api/project/ecoa/id", "POST"),
         ("/api/project/import", "POST"),
         ("/api/project/save", "POST"),
@@ -236,6 +239,16 @@ def test_ecoa_media(
         url = "/api/project/ecoa"
         items = client.get(url, headers=auth).json()
         assert [x["name"] for x in items] == ["one", "two", "three"]
+        folder = data / "knowledge" / "projects" / "session" / "songs"
+        folder.mkdir(parents=True)
+        (folder / "take.wav").write_bytes(wav.read_bytes())
+        assert client.get(url, headers=auth).json()[0]["name"] == "session - take"
+        notes = data / "knowledge" / "notes"
+        notes.mkdir()
+        (notes / "one.md").write_text("Piano idea\nprivate other line")
+        assert client.post(url + "/notes/search", headers=auth, json="piano").json() == [
+            "Piano idea"
+        ]
         assert client.post(url + "/bad", headers=auth).status_code == 404
         response = client.post(url + "/" + items[0]["id"], headers=auth)
         assert response.status_code == 202
